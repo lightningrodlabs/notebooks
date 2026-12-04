@@ -17,7 +17,7 @@ export function normalizeTags(tags: Iterable<unknown>): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of tags) {
-    const tag = raw === null || raw === undefined ? "" : String(raw).trim();
+    const tag = ["string", "number", "boolean"].includes(typeof raw) ? String(raw).trim() : "";
     if (tag && !seen.has(tagKey(tag))) {
       seen.add(tagKey(tag));
       out.push(tag);
@@ -30,6 +30,7 @@ export function normalizeTags(tags: Iterable<unknown>): string[] {
 export function parseTags(value: unknown): string[] {
   if (Array.isArray(value)) return normalizeTags(value);
   if (typeof value === "string") return normalizeTags(value.split(","));
+  if (typeof value === "number" || typeof value === "boolean") return normalizeTags([value]);
   return [];
 }
 

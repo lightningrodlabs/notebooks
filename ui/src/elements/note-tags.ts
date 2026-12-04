@@ -45,7 +45,11 @@ export class NoteTags extends LitElement {
       ${this.tags.map(
         (tag) => html`<sl-tag size="small" pill ?removable=${!!this.slice}
           title="${msg("Show notes tagged")} ${tag}"
-          @click=${() => this.select(tag)}
+          @click=${(e: Event) => {
+            // The remove button's click also arrives here; it is not a pick.
+            const onRemove = e.composedPath().some((n) => (n as Element).getAttribute?.("part")?.includes("remove-button"));
+            if (!onRemove) this.select(tag);
+          }}
           @sl-remove=${(e: Event) => { e.stopPropagation(); this.change((g) => g.removeTag(tag)); }}
         >${tag}</sl-tag>`,
       )}

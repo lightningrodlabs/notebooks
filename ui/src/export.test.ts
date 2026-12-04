@@ -57,3 +57,13 @@ describe('serializeExport', () => {
     expect(deserializeExport(serializeExport(notes))).toEqual(notes);
   });
 });
+
+describe('first tags from two people', () => {
+  it('both stay after a merge, because a new note already has its tags list', async () => {
+    const Automerge = await import('@automerge/automerge');
+    const start = initialStateWithComments('text', undefined);
+    const a = Automerge.change(Automerge.clone(start), (s) => { s.tags!.push('from-a'); });
+    const b = Automerge.change(Automerge.clone(start), (s) => { s.tags!.push('from-b'); });
+    expect([...Automerge.merge(a, b).tags!].sort()).toEqual(['from-a', 'from-b']);
+  });
+});

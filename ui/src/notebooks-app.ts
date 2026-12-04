@@ -325,9 +325,14 @@ export class NotebooksApp extends LitElement {
    */
   willUpdate(changed: PropertyValues) {
     if (!changed.has("importing") && !changed.has("importingMarkdown")) return
-    if (this.importing || this.importingMarkdown) this._noteIndex?.pause()
-    else this._noteIndex?.resume()
+    const hold = this.importing || this.importingMarkdown
+    if (hold === this._indexHeld || !this._noteIndex) return
+    this._indexHeld = hold
+    if (hold) this._noteIndex.pause()
+    else this._noteIndex.resume()
   }
+
+  private _indexHeld = false;
 
   async connectToHolochain() {
     const { view, profilesClient, client, weaveClient } = await this.buildClient();
@@ -817,7 +822,7 @@ export class NotebooksApp extends LitElement {
               <div>Rebuild the note index</div>
               <div class="hint">The list and search read a local index. Rebuild it if they look wrong. No notes change.</div>
             </div>
-            <sl-button size="small" .loading=${this.rebuilding} @click=${() => this.rebuildIndex()}>Rebuild</sl-button>
+            <sl-button size="small" .loading=${this.rebuilding} ?disabled=${this.importing || this.importingMarkdown} @click=${() => this.rebuildIndex()}>Rebuild</sl-button>
           </div>
         </div>
       </sl-dialog>`;

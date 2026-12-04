@@ -179,7 +179,14 @@ export class NoteIndex {
 
   private again = false;
 
-  private paused = false;
+  /** How many callers hold refreshes now, and how many ever did. */
+  private pauses = 0;
+
+  private pauseCount = 0;
+
+  private get paused() {
+    return this.pauses > 0;
+  }
 
   private stopped = true;
 
@@ -280,15 +287,19 @@ export class NoteIndex {
     if (this.debounce) clearTimeout(this.debounce);
   }
 
-  /** Hold refreshes, for a bulk import that would otherwise trigger one per note. */
+  /**
+   * Hold refreshes, for a bulk import that would otherwise trigger one per
+   * note. Each pause needs its own resume; refreshes start again after the last.
+   */
   pause() {
-    this.paused = true;
+    this.pauses += 1;
+    this.pauseCount += 1;
   }
 
   resume() {
     if (!this.paused) return;
-    this.paused = false;
-    this.requestRefresh(0);
+    this.pauses -= 1;
+    if (!this.paused) this.requestRefresh(0);
   }
 
   /** Refresh soon; calls made close together share one refresh. */
@@ -303,6 +314,7 @@ export class NoteIndex {
 
   /** Throw the index away, saved copy included, and build it again from the conductor. */
   async rebuild(): Promise<void> {
+    if (this.paused) return;
     await this.running;
     const hashes = [...this.entries.keys()];
     this.entries.clear();
@@ -328,6 +340,8 @@ export class NoteIndex {
     this.running = this.runRefresh()
       .catch((e) => {
         console.warn("notebooks: note index refresh failed", e);
+        // Callers that wait for the list go on with what is known.
+        this.markListed();
         this.setStatus({ ...this.status, phase: "idle", error: String(e) });
       })
       .finally(() => {
@@ -357,7 +371,12 @@ export class NoteIndex {
     if (this.status.phase !== "starting") this.setStatus({ phase: "listing", done: 0, total: 0 });
 
     // 1. Which notes exist, and which tip each has.
+    const pausesBefore = this.pauseCount;
     const heads = mergeHeads(await this.backend.listHeads());
+    // A pause that began while the list was read means a caller is changing
+    // the notes (an archive moves a note between two tags): this list may
+    // show a state in between, so drop it. The resume refreshes again.
+    if (this.pauseCount !== pausesBefore) return;
     const changed = new Set<string>();
     const present = new Set(heads.map((h) => h.hash));
     const removed = [...this.entries.keys()].filter((h) => !present.has(h));

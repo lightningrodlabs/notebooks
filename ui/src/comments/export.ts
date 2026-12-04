@@ -29,7 +29,10 @@ export function initialStateWithComments(
   comments: ExportedComment[] | undefined,
   tags: string[] = [],
 ): Automerge.Doc<TextEditorState> {
-  const doc = Automerge.from<TextEditorState>(tags.length > 0 ? { body: text, tags: [...tags] } : { body: text });
+  // The tags list is always made here, even when empty. If two people each
+  // made it later with their first tag, the merge kept one list and lost the
+  // other person's tag.
+  const doc = Automerge.from<TextEditorState>({ body: text, tags: [...tags] });
   if (!comments || comments.length === 0) return doc;
   return Automerge.change(doc, s => {
     s.comments = {};

@@ -223,6 +223,49 @@ describe('NoteIndex', () => {
     expect(saved.get('a')!.derived!.text).toBe('one');
   });
 
+  it('stays held until every pause has its resume', async () => {
+    const backend = new FakeBackend();
+    backend.add('a', 'one');
+    const index = build(backend);
+    await index.start();
+    index.pause();
+    index.pause();
+    index.resume();
+    backend.add('b', 'two');
+    await index.refresh();
+    expect(index.get('b')).toBeUndefined();
+    index.resume();
+    await new Promise((r) => setTimeout(r, 20));
+    await index.refresh();
+    expect(index.get('b')).toBeDefined();
+    index.stop();
+  });
+
+  it('drops a list read while a pause began, so a note between two tags is not removed', async () => {
+    const backend = new FakeBackend();
+    backend.add('a', 'one');
+    const index = build(backend);
+    await index.start();
+    const list = backend.listHeads.bind(backend);
+    backend.listHeads = async () => {
+      index.pause(); // an archive starts while the list is read
+      return (await list()).filter((h) => h.hash !== 'a');
+    };
+    await index.refresh();
+    expect(index.get('a')).toBeDefined();
+    index.stop();
+  });
+
+  it('lets callers that wait for the list go on when the refresh fails', async () => {
+    const backend = new FakeBackend();
+    backend.listHeads = async () => { throw new Error('no conductor'); };
+    const index = build(backend);
+    await index.start();
+    await index.listed;
+    expect(index.all()).toEqual([]);
+    expect(index.status.error).toContain('no conductor');
+  });
+
   it('follows archive and restore', async () => {
     const backend = new FakeBackend();
     backend.add('a', 'one');

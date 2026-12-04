@@ -22,7 +22,9 @@ DNA version 0.9.0 adds the `notebooks` coordinator zome, which reads the note
 list in batches for the note index. The happ was rebuilt for it, so 0.9.0 is a
 new network and the 0.8.0 line (`happ-v0.8.0`) cannot see it. The Holochain,
 syn and profiles versions and the Moss requirement are the same as 0.8.0. Move
-notes from 0.8.0 with Export/Import.
+notes from 0.8.0 with Export/Import. The 0.8.0 export leaves out archived
+notes and every workspace but the first, so restore the archived notes you want
+to keep before you export.
 
 ## Why the happ is frozen (never rebuilt)
 

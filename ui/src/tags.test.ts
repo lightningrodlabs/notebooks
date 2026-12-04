@@ -25,3 +25,12 @@ describe('tags', () => {
     ]);
   });
 });
+
+describe('tags from front matter', () => {
+  it('reads a single number or true/false as one tag, and skips values that are not text', () => {
+    expect(parseTags(2024)).toEqual(['2024']);
+    expect(parseTags(true)).toEqual(['true']);
+    expect(parseTags(['a', 7, { b: 1 }, null, ['c']])).toEqual(['a', '7']);
+    expect(parseTags({ a: 1 })).toEqual([]);
+  });
+});
