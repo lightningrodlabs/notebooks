@@ -13,6 +13,8 @@ export interface MarkdownFile {
   /** Path inside the zip, the picked folder, or the bare file name. */
   name: string;
   text: string;
+  /** When the file was last changed, in ms, if the zip or the file system says. */
+  modified?: number;
 }
 
 /** A markdown file ready to become a note. */
@@ -22,6 +24,7 @@ export interface MarkdownNote {
   tags: string[];
   /** The markdown to store as the note's text. */
   text: string;
+  modified?: number;
   /** Titled "Untitled" with nothing written in it. */
   empty: boolean;
 }
@@ -78,15 +81,48 @@ export function parseMarkdownNote(file: MarkdownFile): MarkdownNote {
       : `---\n${dump(others, { schema: CORE_SCHEMA, lineWidth: -1 }).trimEnd()}\n---\n\n${rest}`;
 
   if (!title) title = baseName(file.name).replace(/\.(md|markdown)$/i, "").trim() || "Untitled";
-  return { name: file.name, title, tags, text, empty: !text.trim() && /^untitled$/i.test(title) };
+  return { name: file.name, title, tags, text, modified: file.modified, empty: !text.trim() && /^untitled$/i.test(title) };
 }
+
+/**
+ * The last-changed time of each file in a zip, by name, read from the
+ * archive's directory at its end (fflate does not report it). The time is
+ * stored as local time with no zone, which is enough to put files in order.
+ * An archive this cannot read gives no times.
+ */
+/* eslint-disable no-bitwise -- the directory packs dates and flags into bit fields */
+export function zipModifiedTimes(bytes: Uint8Array): Map<string, number> {
+  const times = new Map<string, number>();
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let end = bytes.length - 22;
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end -= 1;
+  if (end < 0) return times;
+  const count = view.getUint16(end + 10, true);
+  let at = view.getUint32(end + 16, true);
+  for (let i = 0; i < count && at + 46 <= bytes.length && view.getUint32(at, true) === 0x02014b50; i += 1) {
+    const utf8 = (view.getUint16(at + 8, true) & 0x800) !== 0;
+    const time = view.getUint16(at + 12, true);
+    const date = view.getUint16(at + 14, true);
+    const nameLength = view.getUint16(at + 28, true);
+    const name = strFromU8(bytes.subarray(at + 46, at + 46 + nameLength), !utf8);
+    const when = new Date(
+      1980 + (date >> 9), ((date >> 5) & 15) - 1, date & 31,
+      time >> 11, (time >> 5) & 63, (time & 31) * 2,
+    ).getTime();
+    if (date && !Number.isNaN(when)) times.set(name, when);
+    at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+  }
+  return times;
+}
+/* eslint-enable no-bitwise */
 
 /** Every markdown file in a zip archive, in archive order. */
 export function markdownFromZip(bytes: Uint8Array): MarkdownFile[] {
+  const times = zipModifiedTimes(bytes);
   const entries = unzipSync(bytes, {
     filter: (f) => isMarkdown(f.name) && !f.name.startsWith("__MACOSX/") && !baseName(f.name).startsWith("._"),
   });
-  return Object.entries(entries).map(([name, data]) => ({ name, text: strFromU8(data) }));
+  return Object.entries(entries).map(([name, data]) => ({ name, text: strFromU8(data), modified: times.get(name) }));
 }
 
 export interface MarkdownPlanOptions {
@@ -106,6 +142,10 @@ export interface MarkdownPlan {
  * Decide which notes to create. Matching on title is the only way to spot a
  * repeat import, because notebooks keep no import id. Notes with the same
  * title inside one export are all kept, because HackMD allows that.
+ *
+ * Notes are created oldest first, by the time their file was last changed.
+ * A new note cannot carry that time, but the notes then sort by date in the
+ * order they had. Files with no time come first, by title.
  */
 export function planMarkdownImport(
   notes: MarkdownNote[],
@@ -119,7 +159,7 @@ export function planMarkdownImport(
     if (exists) plan.existing.push(note);
     if (!(note.empty && ignoreEmptyUntitled) && !(exists && skipExistingTitles)) plan.create.push(note);
   }
-  plan.create.sort((a, b) => a.title.localeCompare(b.title));
+  plan.create.sort((a, b) => (a.modified ?? 0) - (b.modified ?? 0) || a.title.localeCompare(b.title));
   return plan;
 }
 
@@ -132,6 +172,7 @@ export interface ReadFailure {
 /** The parts of a browser File this module uses. */
 export interface PickedFile {
   name: string;
+  lastModified?: number;
   webkitRelativePath?: string;
   text(): Promise<string>;
   arrayBuffer(): Promise<ArrayBuffer>;
@@ -164,7 +205,7 @@ export async function readPicked(
       try {
         results[i] = isZip(f.name)
           ? markdownFromZip(new Uint8Array(await f.arrayBuffer()))
-          : [{ name, text: await f.text() }];
+          : [{ name, text: await f.text(), modified: f.lastModified || undefined }];
       } catch (e) {
         failed.push({ name, error: String(e) });
         results[i] = [];

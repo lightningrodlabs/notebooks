@@ -76,6 +76,17 @@ describe('planMarkdownImport', () => {
     expect(p.emptyUntitled).toHaveLength(1);
     expect(p.existing.map((n) => n.title)).toEqual(['B']);
   });
+  it('creates the oldest first, and files with no time before those, by title', () => {
+    const dated = [
+      { ...notes[0], modified: 300 },
+      { ...notes[2], modified: 100 },
+      { ...notes[1], title: 'Z' },
+      { ...notes[1], title: 'Y' },
+      { ...notes[1], title: 'C', modified: 200 },
+    ];
+    const p = planMarkdownImport(dated, new Set(), { ignoreEmptyUntitled: false, skipExistingTitles: false });
+    expect(p.create.map((n) => n.title)).toEqual(['Y', 'Z', 'A', 'C', 'B']);
+  });
   it('keeps everything otherwise, sorted by title', () => {
     const p = planMarkdownImport(notes, new Set(['B']), { ignoreEmptyUntitled: false, skipExistingTitles: false });
     expect(p.create.map((n) => n.title)).toEqual(['A', 'B', 'Untitled']);
@@ -92,6 +103,20 @@ describe('reading picks', () => {
 
   it('opens a zip and keeps only markdown', () => {
     expect(markdownFromZip(zip).map((f) => f.name).sort()).toEqual(['one.md', 'sub/two.md']);
+  });
+
+  it('reads the time of each file in a zip, and of a picked file', async () => {
+    const dated = zipSync({
+      'new.md': [strToU8('n'), { mtime: new Date(2024, 1, 15, 14, 58, 10) }],
+      'old.md': [strToU8('o'), { mtime: new Date(2017, 4, 19, 17, 13, 0) }],
+    });
+    const byName = Object.fromEntries(markdownFromZip(dated).map((f) => [f.name, f.modified]));
+    expect(byName).toEqual({
+      'new.md': new Date(2024, 1, 15, 14, 58, 10).getTime(),
+      'old.md': new Date(2017, 4, 19, 17, 13, 0).getTime(),
+    });
+    const { files } = await readPicked([{ ...file('p.md', 'p'), lastModified: 42 }]);
+    expect(files[0].modified).toBe(42);
   });
 
   it('mixes zips and markdown files, ignores the rest, reports failures', async () => {
