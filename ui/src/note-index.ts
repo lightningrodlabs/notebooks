@@ -301,6 +301,16 @@ export class NoteIndex {
     }, delayMs);
   }
 
+  /** Throw the index away, saved copy included, and build it again from the conductor. */
+  async rebuild(): Promise<void> {
+    await this.running;
+    const hashes = [...this.entries.keys()];
+    this.entries.clear();
+    await this.storage.remove(hashes).catch(() => {});
+    this.notify(hashes);
+    await this.refresh();
+  }
+
   /** Show an archive or restore at once; the next refresh confirms it. */
   setArchived(hash: string, archived: boolean) {
     const entry = this.entries.get(hash);

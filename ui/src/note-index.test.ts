@@ -205,6 +205,24 @@ describe('NoteIndex', () => {
     index.stop();
   });
 
+  it('rebuilds from nothing: saved entries go and every note is derived again', async () => {
+    const backend = new FakeBackend();
+    backend.add('a', 'one');
+    backend.add('b', 'two');
+    const { saved, storage } = memory();
+    const index = build(backend, storage);
+    await index.start();
+    saved.get('a')!.derived!.text = 'wrong';
+    index.get('a')!.derived!.text = 'wrong';
+    backend.calls = { heads: 0, documents: [], states: [] };
+
+    await index.rebuild();
+    expect(backend.calls.documents.flat().sort()).toEqual(['a', 'b']);
+    expect(backend.calls.states.flat().sort()).toEqual(['a', 'b']);
+    expect(index.get('a')!.derived!.text).toBe('one');
+    expect(saved.get('a')!.derived!.text).toBe('one');
+  });
+
   it('follows archive and restore', async () => {
     const backend = new FakeBackend();
     backend.add('a', 'one');

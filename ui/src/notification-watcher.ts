@@ -22,7 +22,9 @@ export class NotificationWatcher {
   constructor(
     private index: NoteIndex,
     private me: string,
-    private deliver: () => ((items: PendingNotification[]) => Promise<void> | void) | undefined
+    private deliver: () => ((items: PendingNotification[]) => Promise<void> | void) | undefined,
+    /** Off: events are marked seen and not delivered, so turning it on later does not replay them. */
+    private enabled: () => boolean = () => true
   ) {}
 
   private seenKey() {
@@ -71,6 +73,7 @@ export class NotificationWatcher {
     if (pending.length === 0) return;
     for (const p of pending) seen.add(p.key);
     this.saveSeen(seen);
+    if (!this.enabled()) return;
     try {
       await deliver(pending);
     } catch (e) {

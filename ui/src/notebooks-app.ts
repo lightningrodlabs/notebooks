@@ -37,6 +37,7 @@ import "@shoelace-style/shoelace/dist/components/dialog/dialog.js";
 import "@shoelace-style/shoelace/dist/components/input/input.js";
 import "@shoelace-style/shoelace/dist/components/radio-group/radio-group.js";
 import "@shoelace-style/shoelace/dist/components/radio-button/radio-button.js";
+import "@shoelace-style/shoelace/dist/components/switch/switch.js";
 import "@holochain-syn/core/dist/elements/syn-document-context.js";
 import {
   AppletServices,
@@ -84,6 +85,8 @@ import type { Reveal } from "./search";
 import { TextEditorState } from "./grammar";
 import { exportComments } from "./comments/export";
 import { NotificationWatcher } from "./notification-watcher";
+import { Preferences, getPreferences, setPreferences } from "./preferences";
+import logo from "../../notebooks.svg";
 import { NoteIndex, noteIndexContext } from "./note-index";
 import { ZomeNoteBackend } from "./note-index-backend";
 import { noteStorage } from "./note-index-storage";
@@ -370,7 +373,7 @@ export class NotebooksApp extends LitElement {
     });
 
     this._notificationWatcher?.stop();
-    this._notificationWatcher = new NotificationWatcher(this._noteIndex, encodeHashToBase64(myPubKey), () => this.notifier);
+    this._notificationWatcher = new NotificationWatcher(this._noteIndex, encodeHashToBase64(myPubKey), () => this.notifier, () => getPreferences().notifications);
     this._notificationWatcher.start();
 
     this._myProfile = new StoreSubscriber(
@@ -483,7 +486,7 @@ export class NotebooksApp extends LitElement {
             @sl-input=${(e: any) => this.disabled = !e.target.value}
             .label=${msg("Title")}></sl-input>
           <br>
-          <sl-radio-group label="Select a document type" name="documentType" value="markdown">
+          <sl-radio-group label="Select a document type" name="documentType" value=${getPreferences().newNoteType}>
             <sl-radio-button value="markdown">Markdown</sl-radio-button>
             <sl-radio-button value="richtext">Rich Text</sl-radio-button>
           </sl-radio-group>
@@ -651,6 +654,9 @@ export class NotebooksApp extends LitElement {
         ${msg("Create Note")}
       </sl-button>
       <sl-dialog .label=${msg("Create Note")} id="new-note-dialog"
+        @sl-show=${() => {
+            (this.shadowRoot?.getElementById("note-type") as any).value = getPreferences().newNoteType
+          }}
         @sl-initial-focus=${(e: { preventDefault: () => void }) => {
             e.preventDefault();
             const title = this.shadowRoot?.getElementById("title") as unknown as SlInput
@@ -660,7 +666,7 @@ export class NotebooksApp extends LitElement {
         <form ${onSubmit((f) => this.createNote(f.title, f.documentType))} id="note-form">
           <sl-input id="title" name="title" .label=${msg("Title")} required></sl-input>
           <br>
-          <sl-radio-group label="Select a document type" name="documentType" value="markdown">
+          <sl-radio-group id="note-type" label="Select a document type" name="documentType" value="markdown">
             <sl-radio-button value="markdown">Markdown</sl-radio-button>
             <sl-radio-button value="richtext">Rich Text</sl-radio-button>
           </sl-radio-group>
@@ -725,6 +731,98 @@ export class NotebooksApp extends LitElement {
     `
   }
 
+  @state()
+  prefs: Preferences = getPreferences();
+
+  @state()
+  rebuilding = false;
+
+  setPref(patch: Partial<Preferences>) {
+    this.prefs = setPreferences(patch);
+  }
+
+  async rebuildIndex() {
+    this.rebuilding = true;
+    try {
+      await this._noteIndex.rebuild();
+    } finally {
+      this.rebuilding = false;
+    }
+  }
+
+  renderSettings() {
+    const choice = (e: Event) => (e.target as any).value;
+    return html`
+      <sl-dialog id="settings" label="Settings" @sl-show=${() => { this.prefs = getPreferences() }}>
+        <div class="settings">
+          <h4>Preferences</h4>
+          <div class="hint">Saved on this device.</div>
+          <div class="setting">
+            <div>
+              <div>Open a note in</div>
+              <div class="hint">Markdown notes: the editor, the preview, or both side by side.</div>
+            </div>
+            <sl-radio-group size="small" value=${this.prefs.openView}
+              @sl-change=${(e: Event) => this.setPref({ openView: choice(e) })}>
+              <sl-radio-button value="edit">Edit</sl-radio-button>
+              <sl-radio-button value="both">Both</sl-radio-button>
+              <sl-radio-button value="view">View</sl-radio-button>
+            </sl-radio-group>
+          </div>
+          <div class="setting">
+            <div>
+              <div>Type for a new note</div>
+              <div class="hint">You can still choose when you create a note.</div>
+            </div>
+            <sl-radio-group size="small" value=${this.prefs.newNoteType}
+              @sl-change=${(e: Event) => this.setPref({ newNoteType: choice(e) })}>
+              <sl-radio-button value="markdown">Markdown</sl-radio-button>
+              <sl-radio-button value="richtext">Rich Text</sl-radio-button>
+            </sl-radio-group>
+          </div>
+          ${isWeaveContext() ? html`
+          <div class="setting">
+            <div>
+              <div>Notifications</div>
+              <div class="hint">Tell Moss when someone mentions you or assigns you a comment.</div>
+            </div>
+            <sl-switch ?checked=${this.prefs.notifications}
+              @sl-change=${(e: Event) => this.setPref({ notifications: (e.target as any).checked })}></sl-switch>
+          </div>` : ""}
+
+          <h4>Data</h4>
+          <div class="setting">
+            <div>
+              <div>Export all notes</div>
+              <div class="hint">Save every note, with its tags and comments, to one .json file.</div>
+            </div>
+            <sl-button size="small" .loading=${this.exporting} @click=${async () => { await this.doExport() }}>Export</sl-button>
+          </div>
+          <div class="setting">
+            <div>
+              <div>Import a Notebooks export</div>
+              <div class="hint">Add the notes from a .json file made by Export.</div>
+            </div>
+            <sl-button size="small" .loading=${this.importing} @click=${() => this._fileInput.click()}>Import</sl-button>
+          </div>
+          <div class="setting">
+            <div>
+              <div>Import markdown files</div>
+              <div class="hint">Add notes from .md files, a folder, or a .zip of them.</div>
+            </div>
+            <sl-button size="small" @click=${() => { this._settings.hide(); this._markdownDialog.show() }}>Import</sl-button>
+          </div>
+          <div class="setting">
+            <div>
+              <div>Rebuild the note index</div>
+              <div class="hint">The list and search read a local index. Rebuild it if they look wrong. No notes change.</div>
+            </div>
+            <sl-button size="small" .loading=${this.rebuilding} @click=${() => this.rebuildIndex()}>Rebuild</sl-button>
+          </div>
+        </div>
+      </sl-dialog>`;
+  }
+
   render() {
     if (this._loading)
       return html`<div
@@ -740,40 +838,28 @@ export class NotebooksApp extends LitElement {
     return html`
       <input id="file-input" style="display:none" type="file" accept=".json" @change=${(e: any) => { this.onFileSelected(e) }} >
 
-      <sl-dialog id="settings" label="Settings">
-          <sl-button
-            @click=${async () => { await this.doExport() }}
-            .loading=${this.exporting}
-            >
-            Export All Notes
-          </sl-button>
-          <sl-button
-            @click=${() => this._fileInput.click()}
-            .loading=${this.importing}
-            >
-            Import Notebooks export (.json)
-          </sl-button>
-          <sl-button
-            @click=${() => { this._settings.hide(); this._markdownDialog.show() }}
-            >
-            Import markdown files
-          </sl-button>
-
-          </sl-dialog>
+      ${this.renderSettings()}
       <sl-dialog id="markdown-dialog" label="Import markdown files"
         @import-running=${(e: CustomEvent) => { this.importingMarkdown = e.detail }}
         @sl-request-close=${(e: any) => { if ((this.shadowRoot!.querySelector("markdown-import") as any)?.running) e.preventDefault() }}>
         <markdown-import></markdown-import>
       </sl-dialog>
-      <sl-dialog label="Notebooks: UI v${__APP_VERSION__} for DNA v${__DNA_VERSION__}" id="about-dialog" width={600} >
+      <sl-dialog label="About Notebooks" id="about-dialog">
           <div class="about">
-              <p>Notebooks is a demonstration Holochain app built by Lighning Rod Labs.</p>
+              <div class="about-head">
+                <img src=${logo} alt="" />
+                <div>
+                  <div class="about-name">Notebooks</div>
+                  <div class="small">UI v${__APP_VERSION__} · DNA v${__DNA_VERSION__}</div>
+                </div>
+              </div>
+              <p>Notebooks is a Holochain app for writing notes together in real time, built by Lightning Rod Labs.</p>
               <p> <b>Developers:</b>
-                  Check out this hApp's source-code <a target="_blank" href="https://github.com/lightningrodlabs/notebooks">in our github repo</a>.
-                  This project's real-time syncronization is powered by <a href="https://github.com/holochain/syn">Syn</a>, 
-                  a library that makes it really easy to build this kind of real-time collaboaration into Holochain apps.
+                  The source code is <a target="_blank" href="https://github.com/lightningrodlabs/notebooks">in our GitHub repo</a>.
+                  Real-time synchronization is powered by <a target="_blank" href="https://github.com/holochain/syn">Syn</a>,
+                  a library for building real-time collaboration into Holochain apps.
               </p>
-              <p class="small">Copyright © 2023-2024 Harris-Braun Enterprises, LLC.  This software is distributed under the MIT License</p>
+              <p class="small">Copyright © 2023-${new Date().getFullYear()} Harris-Braun Enterprises, LLC. This software is distributed under the MIT License.</p>
           </div>
       </sl-dialog>
       <div class="column" style="flex: 1; display: flex;">
@@ -814,6 +900,43 @@ export class NotebooksApp extends LitElement {
       }
       .about {
         background-color: white;
+      }
+      .about-head {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        margin-bottom: 16px;
+      }
+      .about-head img {
+        width: 64px;
+        height: 64px;
+      }
+      .about-name {
+        font-size: 1.4rem;
+        font-weight: 600;
+      }
+      .settings h4 {
+        margin: 20px 0 0 0;
+        padding-bottom: 4px;
+        border-bottom: 1px solid #ddd;
+      }
+      .settings h4:first-child {
+        margin-top: 0;
+      }
+      .setting {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        margin-top: 14px;
+      }
+      .setting sl-button {
+        min-width: 80px;
+      }
+      .hint {
+        font-size: 80%;
+        color: #666;
+        margin-top: 2px;
       }
       .about p {
 

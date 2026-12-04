@@ -83,6 +83,8 @@ import { NoteMeta } from "../types.js";
 import { notebooksContext, NotebooksStore } from "../store";
 import { renderAsyncStatus } from "../utils.js";
 
+import { getPreferences } from "../preferences.js";
+
 enum View {
   Edit,
   Both,
@@ -208,7 +210,7 @@ export class MarkdownNote extends LitElement {
   _workspaceName: string = "main";
 
   @state()
-  _view: View = View.Both
+  _view: View = { edit: View.Edit, both: View.Both, view: View.View }[getPreferences().openView] ?? View.Both
 
   @state(hashState())
   _selectedCommitHash: ActionHash | undefined;

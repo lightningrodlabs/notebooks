@@ -22,6 +22,7 @@ import "@shoelace-style/shoelace/dist/components/dropdown/dropdown.js";
 import "@shoelace-style/shoelace/dist/components/menu/menu.js";
 import "@shoelace-style/shoelace/dist/components/menu-item/menu-item.js";
 import { hasAllTags, tagCounts, tagKey } from "../tags.js";
+import { getPreferences, setPreferences } from "../preferences.js";
 import { SearchPick, SearchSource } from "./search-box.js";
 import { entryDisplayTitle, NoteEntry, NoteIndex, noteIndexContext } from "../note-index.js";
 
@@ -67,14 +68,16 @@ export class AllNotes extends LitElement {
   @consume({ context: noteIndexContext, subscribe: true })
   noteIndex!: NoteIndex;
 
-  @state()
-  sortColumn = SortColumn.Modified
+  private prefs = getPreferences()
 
   @state()
-  sortDirection = SortDirection.Descending
+  sortColumn: SortColumn = SortColumn[this.prefs.sortColumn as keyof typeof SortColumn] ?? SortColumn.Modified
 
   @state()
-  showArchived = false
+  sortDirection = this.prefs.sortDirection === SortDirection.Ascending ? SortDirection.Ascending : SortDirection.Descending
+
+  @state()
+  showArchived = this.prefs.showArchived
 
   /** How many rows are drawn. */
   @state()
@@ -197,6 +200,7 @@ export class AllNotes extends LitElement {
   setSort(column: SortColumn, direction:SortDirection) {
     this.sortColumn = column
     this.sortDirection = direction
+    setPreferences({ sortColumn: SortColumn[column], sortDirection: direction })
   }
 
   @state()
@@ -335,7 +339,11 @@ export class AllNotes extends LitElement {
           ></display-error>
           `:""}
           <sl-checkbox
-            @sl-change=${(e:CustomEvent)=>this.showArchived = (e.target as SlCheckbox).checked}
+            ?checked=${this.showArchived}
+            @sl-change=${(e:CustomEvent)=>{
+              this.showArchived = (e.target as SlCheckbox).checked
+              setPreferences({ showArchived: this.showArchived })
+            }}
           >
             show archived
           </sl-checkbox>
