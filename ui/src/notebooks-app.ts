@@ -891,6 +891,9 @@ export class NotebooksApp extends LitElement {
         background: #ffffff65;
         border-radius: 50%;
       }
+      sl-dialog::part(body) {
+        padding-top: 0;
+      }
       .settings-button {
         font-size: 22px;
       }

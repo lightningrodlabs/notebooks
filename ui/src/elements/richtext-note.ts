@@ -760,6 +760,9 @@ export class RichtextNote extends LitElement {
         background-color: var(--sl-color-primary-500);
         color: white;
       }
+      sl-dialog::part(body) {
+        padding-top: 0;
+      }
       sl-drawer::part(body) {
         display: flex;
       }

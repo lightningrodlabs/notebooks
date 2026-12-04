@@ -211,6 +211,7 @@ export class MarkdownImport extends LitElement {
     sharedStyles,
     css`
       :host { display: block; }
+      :host > p:first-child { margin-top: 0; }
       .pickers { display: flex; gap: 8px; }
       .plan { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin-top: 12px; }
       .progress { display: flex; align-items: center; gap: 8px; width: 100%; }
