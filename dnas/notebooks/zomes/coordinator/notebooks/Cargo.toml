@@ -1,0 +1,14 @@
+[package]
+edition = "2021"
+name = "notebooks_coordinator"
+version = "0.0.1"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+name = "notebooks_coordinator"
+
+[dependencies]
+hdk = { workspace = true }
+serde = { workspace = true }
+
+hc_zome_syn_integrity = { git = "https://github.com/holochain-apps/syn", tag = "v0.701.1" }

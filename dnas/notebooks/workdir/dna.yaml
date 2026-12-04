@@ -20,3 +20,7 @@ coordinator:
       path: ../../../target/wasm32-unknown-unknown/release/profiles.wasm
       dependencies:
         - name: profiles_integrity
+    - name: notebooks
+      path: ../../../target/wasm32-unknown-unknown/release/notebooks_coordinator.wasm
+      dependencies:
+        - name: syn_integrity

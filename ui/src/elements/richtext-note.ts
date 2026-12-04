@@ -71,8 +71,9 @@ import {
   TextEditorEphemeralState,
   TextEditorState,
 } from "../grammar";
-import { textOf } from "../text";
+import { stripFrontMatter, textOf } from "../text";
 import { tagsOf } from "../tags";
+import { NoteIndex, noteIndexContext } from "../note-index";
 import "./note-tags.js";
 import { countComments } from "../comments/counts";
 import { NoteMeta } from "../types.js";
@@ -118,6 +119,9 @@ export class RichtextNote extends LitElement {
 
   @property()
   standalone = false
+
+  @consume({ context: noteIndexContext, subscribe: true })
+  noteIndex: NoteIndex | undefined;
 
   /** A search hit to show once the editor has the note's text. */
   @property({ type: Object })
@@ -505,13 +509,13 @@ export class RichtextNote extends LitElement {
   @state()
   _showComments = false;
 
-  private commentCount(sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState>): number {
+  private commentCount(sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState> | undefined, state: TextEditorState): number {
     // Open comments only: resolved ones are done and should not ask for attention.
-    return countComments(get(sessionStore.docState)?.comments).open;
+    return countComments(sessionStore ? get(sessionStore.docState)?.comments : state.comments).open;
   }
 
-  renderCommentsToggle(sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState>) {
-    const n = this.commentCount(sessionStore);
+  renderCommentsToggle(sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState> | undefined, state: TextEditorState) {
+    const n = this.commentCount(sessionStore, state);
     return html`<sl-button
       class="nb-comments-toggle"
       style="margin-left: 8px;"
@@ -525,8 +529,14 @@ export class RichtextNote extends LitElement {
     </sl-button>`;
   }
 
+  /**
+   * The open note. `sessionStore` is absent while the session is still
+   * joining: the same layout is drawn from the indexed state, read-only, so
+   * that when the session arrives only the editor and the session controls
+   * change, with no redraw of the rest.
+   */
   renderNoteWorkspace(
-    sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState>,
+    sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState> | undefined,
     state: TextEditorState
   ) {
     return html`
@@ -535,7 +545,7 @@ export class RichtextNote extends LitElement {
     ${ this._renderDrawer ? html`
       <div slot="end" id="drawer" style="--size: auto;z-index:1001; height: 100%;"
         @sl-hide=${()=>this._renderDrawer = false}>
-        ${this.renderVersionControlPanel(sessionStore)}</div
+        ${sessionStore ? this.renderVersionControlPanel(sessionStore) : ""}</div
       >
       ` : html``}
       <div slot="start" class="column" style="flex: 1; height: 100%;">
@@ -590,6 +600,7 @@ export class RichtextNote extends LitElement {
               if (e.detail.reveal) this.reveal = { ...e.detail.reveal, focus: false };
             }}
           ></search-box>
+          ${sessionStore ? html`
           <session-status
             .sessionstore=${sessionStore}
           ></session-status>
@@ -600,6 +611,7 @@ export class RichtextNote extends LitElement {
             showOffline=true
             .sessionstore=${sessionStore}
           ></session-participants>
+          ` : html`<sl-spinner style="margin: 0 8px;" title=${msg("Opening…")}></sl-spinner>`}
           <sl-button
             size="small"
             style="margin-left: 8px;"
@@ -611,7 +623,7 @@ export class RichtextNote extends LitElement {
             <sl-icon slot="prefix" .src=${wrapPathInSvg(mdiSourceBranch)}></sl-icon>
             ${this._workspaceName}
           </sl-button>
-          ${this.renderCommentsToggle(sessionStore)}
+          ${this.renderCommentsToggle(sessionStore, state)}
           <slot name="toolbar-action"></slot>
         </div>
         <note-tags style="padding: 4px 8px; background: white; border-bottom: 1px solid #eee;" .tags=${tagsOf(state)} .slice=${sessionStore}></note-tags>
@@ -622,12 +634,14 @@ export class RichtextNote extends LitElement {
             <div class="flex-scrollable-container">
               <div class="flex-scrollable-y">
 
+                ${sessionStore ? html`
                 <syn-pm-editor
                 .slice=${sessionStore}
                   .reveal=${this.reveal}
                   .showComments=${this._showComments}
                   @show-comments=${() => { this._showComments = true; }}
                 ></syn-pm-editor>
+                ` : html`<div class="markd opening-rich">${unsafeHTML(Marked.parse(stripFrontMatter(textOf(state))))}</div>`}
 
               </div>
             </div>
@@ -636,6 +650,20 @@ export class RichtextNote extends LitElement {
       </div>
     </sl-split-panel>
     `;
+  }
+
+  /**
+   * While the session joins: the open-note layout drawn from the indexed
+   * state. Only a small spinner marks it, where the session status will be.
+   */
+  renderOpening() {
+    const derived = this.noteIndex?.get(encodeHashToBase64(this.documentStore.documentHash))?.derived;
+    if (!derived) return this.renderLoading();
+    return this.renderNoteWorkspace(undefined, {
+      body: derived.text,
+      tags: derived.tags,
+      comments: Object.fromEntries(derived.comments.map(c => [c.id, c])),
+    });
   }
 
   renderLoading() {
@@ -667,11 +695,11 @@ export class RichtextNote extends LitElement {
   render() {
     switch (this._session.value.status) {
       case "pending":
-        return this.renderLoading();
+        return this.renderOpening();
       case "complete":
         const sessionValue = this._session.value.value;
         if (!sessionValue || !sessionValue[0] || !sessionValue[1]) {
-          return this.renderLoading();
+          return this.renderOpening();
         }
         return this.renderNoteWorkspace(
           sessionValue[0],
@@ -690,8 +718,22 @@ export class RichtextNote extends LitElement {
     }
   }
 
+  private _liveState: TextEditorState | undefined;
+
+  /** Report the session's state to the note index, so the list, search and notifications see this note live. */
+  willUpdate() {
+    // The store subscriber has no value yet on the first update.
+    const session = this._session?.value;
+    const state = session?.status === "complete" ? session.value?.[1] : undefined;
+    if (state && state !== this._liveState) {
+      this._liveState = state;
+      this.noteIndex?.setLive(encodeHashToBase64(this.documentStore.documentHash), state);
+    }
+  }
+
   disconnectedCallback() {
     super.disconnectedCallback();
+    this.noteIndex?.clearLive(encodeHashToBase64(this.documentStore.documentHash));
     if (this._session.value.status === "complete" && this._session.value.value?.[0]) {
       this._session.value.value[0].commitChanges();
       this._session.value.value[0].leaveSession();
@@ -702,6 +744,10 @@ export class RichtextNote extends LitElement {
   static styles = [
     sharedStyles,
     css`
+      /* A note that is still opening: its rendered text where the editor will be. */
+      .opening-rich {
+        padding: 8px 16px;
+      }
       /* The shared style only caps the height; the editor needs the pane's full height to fill it. */
       .flex-scrollable-y {
         height: 100%;

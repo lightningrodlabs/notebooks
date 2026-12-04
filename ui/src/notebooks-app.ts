@@ -84,6 +84,9 @@ import type { Reveal } from "./search";
 import { TextEditorState } from "./grammar";
 import { exportComments } from "./comments/export";
 import { NotificationWatcher } from "./notification-watcher";
+import { NoteIndex, noteIndexContext } from "./note-index";
+import { ZomeNoteBackend } from "./note-index-backend";
+import { noteStorage } from "./note-index-storage";
 import { frameNotification, PendingNotification } from "./comments/notifications";
 import { deserializeExport, exportNotes, noteTextFromExport } from "./export.js";
 import { NotebooksStore, notebooksContext } from "./store.js";
@@ -149,6 +152,10 @@ export class NotebooksApp extends LitElement {
   @provide({ context: synContext })
   @property()
   _synStore!: SynStore;
+
+  @provide({ context: noteIndexContext })
+  @property()
+  _noteIndex!: NoteIndex;
 
   @provide({ context: notebooksContext })
   @property()
@@ -307,24 +314,16 @@ export class NotebooksApp extends LitElement {
 
   private _notificationWatcher: NotificationWatcher | undefined;
 
-  private _watcherPaused = false;
+  private _signalUnsub: (() => void) | undefined;
 
   /**
-   * Pause the notification watcher while an import runs. It subscribes to
-   * every note's live state, so each imported note would add pollers and a
-   * state load, and every later note would cost more than the one before.
-   * On resume it reads all notes once, so mentions made meanwhile still arrive.
+   * Hold index refreshes while an import runs: each created note signals a
+   * change, and one refresh at the end covers them all.
    */
   willUpdate(changed: PropertyValues) {
     if (!changed.has("importing") && !changed.has("importingMarkdown")) return
-    const busy = this.importing || this.importingMarkdown
-    if (busy && !this._watcherPaused) {
-      this._notificationWatcher?.stop()
-      this._watcherPaused = true
-    } else if (!busy && this._watcherPaused) {
-      this._watcherPaused = false
-      this._notificationWatcher?.start()
-    }
+    if (this.importing || this.importingMarkdown) this._noteIndex?.pause()
+    else this._noteIndex?.resume()
   }
 
   async connectToHolochain() {
@@ -355,8 +354,23 @@ export class NotebooksApp extends LitElement {
         await weaveClient.notifyFrame(notifications);
       };
     }
+    // The index of every note: the list, search, import and notifications
+    // read it instead of subscribing to each note's stores.
+    this._noteIndex?.stop();
+    this._signalUnsub?.();
+    this._noteIndex = new NoteIndex(
+      new ZomeNoteBackend(client),
+      noteStorage(`${encodeHashToBase64(dnaHash)}:${encodeHashToBase64(myPubKey)}`),
+    );
+    this._noteIndex.start();
+    // Our own writes (a new note, a commit, an archive) signal at once;
+    // changes by others arrive by gossip and are found by the timed refresh.
+    this._signalUnsub = this._synStore.client.onSignal((signal: any) => {
+      if (signal?.type === "LinkCreated" || signal?.type === "LinkDeleted") this._noteIndex.requestRefresh();
+    });
+
     this._notificationWatcher?.stop();
-    this._notificationWatcher = new NotificationWatcher(this._synStore, encodeHashToBase64(myPubKey), () => this.notifier);
+    this._notificationWatcher = new NotificationWatcher(this._noteIndex, encodeHashToBase64(myPubKey), () => this.notifier);
     this._notificationWatcher.start();
 
     this._myProfile = new StoreSubscriber(
@@ -571,14 +585,7 @@ export class NotebooksApp extends LitElement {
         <div class="flex-scrollable-container">
           <div class="flex-scrollable-y">
             <div class="column" style="flex: 1; margin: 16px">
-              ${ this.importing || this.importingMarkdown ? html`
-              <!-- Off the page during an import: the list subscribes to live
-                   stores for every note it shows, so each imported note would
-                   add pollers and slow every later step. -->
-              <div class="row" style="flex: 1; justify-content: center; margin: 24px;">
-                ${msg("Importing notes. The list will return when the import finishes.")}
-              </div>
-              ` : this._synStore ? html`
+              ${ this._synStore && this._noteIndex ? html`
               <all-notes
                 style="flex: 1;"
                 .tagFilter=${this.tagFilter}

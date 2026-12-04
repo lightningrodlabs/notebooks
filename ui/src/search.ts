@@ -30,10 +30,15 @@ function snippet(text: string, i: number, length: number): SearchHit {
  * it sits on as a snippet. Occurrences do not overlap. At most `limit` hits
  * are returned; `total` counts them all.
  */
-export function findHits(text: string, query: string, limit = 50): { hits: SearchHit[]; total: number } {
+export function findHits(
+  text: string,
+  query: string,
+  limit = 50,
+  /** `text` lower-cased, for a caller that searches the same text many times. */
+  lower = text.toLowerCase(),
+): { hits: SearchHit[]; total: number } {
   const q = query.toLowerCase();
   if (!q) return { hits: [], total: 0 };
-  const lower = text.toLowerCase();
   const hits: SearchHit[] = [];
   let total = 0;
   for (let i = lower.indexOf(q); i !== -1; i = lower.indexOf(q, i + q.length)) {

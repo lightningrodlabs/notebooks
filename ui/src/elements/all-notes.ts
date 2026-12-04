@@ -1,22 +1,7 @@
-import {
-  alwaysSubscribed,
-  asyncDerived,
-  AsyncReadable,
-  AsyncStatus,
-  joinAsync,
-  joinAsyncMap,
-  mapAndJoin,
-  Option,
-  pipe,
-  sliceAndJoin,
-  StoreSubscriber,
-} from "@holochain-open-dev/stores";
-import { GetonlyMap, EntryRecord } from "@holochain-open-dev/utils";
-import { synContext, SynStore, Document, WorkspaceStore, Commit } from "@holochain-syn/core";
+import { synContext, SynStore } from "@holochain-syn/core";
 import { consume } from "@lit/context";
-import { css, html, LitElement } from "lit";
-import { customElement, property, query, state } from "lit/decorators.js";
-import { decode } from "@msgpack/msgpack";
+import { css, html, LitElement, PropertyValues } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
 import { localized, msg } from "@lit/localize";
 import { sharedStyles, wrapPathInSvg } from "@holochain-open-dev/elements";
 
@@ -27,18 +12,21 @@ import "@shoelace-style/shoelace/dist/components/relative-time/relative-time.js"
 import "@shoelace-style/shoelace/dist/components/skeleton/skeleton.js";
 import "@shoelace-style/shoelace/dist/components/checkbox/checkbox.js";
 import { mdiDelete, mdiRestore } from "@mdi/js";
-import { ActionHash, AgentPubKey, decodeHashFromBase64, encodeHashToBase64, EntryHash, HoloHash, Timestamp, LazyHoloHashMap, HoloHashMap } from "@holochain/client";
+import { decodeHashFromBase64, EntryHash } from "@holochain/client";
 import SlCheckbox from "@shoelace-style/shoelace/dist/components/checkbox/checkbox.js";
 import { SortDirection } from "./column-label.js";
-import { TextEditorEphemeralState, TextEditorState } from "../grammar.js";
-import { displayTitleOf, textOf } from "../text.js";
+import "@shoelace-style/shoelace/dist/components/spinner/spinner.js";
 import "./search-box.js";
 import "@shoelace-style/shoelace/dist/components/tag/tag.js";
 import "@shoelace-style/shoelace/dist/components/dropdown/dropdown.js";
 import "@shoelace-style/shoelace/dist/components/menu/menu.js";
 import "@shoelace-style/shoelace/dist/components/menu-item/menu-item.js";
-import { hasAllTags, tagCounts, tagKey, tagsOf } from "../tags.js";
+import { hasAllTags, tagCounts, tagKey } from "../tags.js";
 import { SearchPick, SearchSource } from "./search-box.js";
+import { entryDisplayTitle, NoteEntry, NoteIndex, noteIndexContext } from "../note-index.js";
+
+/** Rows drawn at first, and added each time the end of the list comes into view. */
+const ROW_PAGE = 100
 
 enum SortColumn {
   Created,
@@ -48,31 +36,36 @@ enum SortColumn {
   Author
 }
 
+/** One note as the list shows it, read from its index entry. */
 type NoteRow = {
+  /** EntryHashB64 of the note's document. */
+  hash: string,
   title: string,
-  created: Timestamp,
-  modified: Timestamp|undefined
-  author: AgentPubKey,
-  entryHash: EntryHash,
-  state: TextEditorState,
+  created: number,
+  modified: number|undefined
+  /** AgentPubKeyB64 */
+  author: string,
   authorSort: number,
   style: string,
   archived: boolean,
-  tags: string[]
+  tags: string[],
+  text: string
 }
 
-export interface NoteAndLatestState {
-  workspace: WorkspaceStore<TextEditorState,TextEditorEphemeralState>,
-  latestState: TextEditorState,
-  tip: EntryRecord<Commit> | undefined,
-  document: EntryRecord<Document>
-}
-
+/**
+ * The list of notes. It reads the note index (note-index.ts) and holds no
+ * per-note stores, so its cost does not grow with what a note costs to load,
+ * and it draws only the first rows until the user scrolls for more. Search
+ * and the tag filter cover every indexed note, drawn or not.
+ */
 @localized()
 @customElement("all-notes")
 export class AllNotes extends LitElement {
   @consume({ context: synContext, subscribe: true })
   synStore!: SynStore;
+
+  @consume({ context: noteIndexContext, subscribe: true })
+  noteIndex!: NoteIndex;
 
   @state()
   sortColumn = SortColumn.Modified
@@ -82,6 +75,10 @@ export class AllNotes extends LitElement {
 
   @state()
   showArchived = false
+
+  /** How many rows are drawn. */
+  @state()
+  rowLimit = ROW_PAGE
 
   /** Tag keys a note must all carry to be listed; owned by the app. */
   @property({ attribute: false })
@@ -96,50 +93,86 @@ export class AllNotes extends LitElement {
     return this.tagFilter.length ? this.noteRows.filter(n => hasAllTags(n.tags, this.tagFilter)) : this.noteRows
   }
 
-  noteData = new LazyHoloHashMap( documentHash => {
-    const docStore = this.synStore.documents.get(documentHash)
-    const workspace = pipe(docStore!.allWorkspaces,
-        workspaces =>  Array.from(workspaces.values() as IterableIterator<WorkspaceStore<TextEditorState,TextEditorEphemeralState>|undefined>)[0]
-    )
-    const latestState = pipe(workspace,
-      (workspace: WorkspaceStore<TextEditorState,TextEditorEphemeralState>|undefined) => workspace!.latestState
-        )
-    const tip = pipe(workspace,
-      (workspace: WorkspaceStore<TextEditorState,TextEditorEphemeralState>|undefined) => workspace!.tip
-        )
-    const document = pipe(docStore!.record,
-      document => document
-        )
+  /** Every listed note; rebuilt from the index before each render. */
+  noteRows:NoteRow[] = []
 
-    return alwaysSubscribed(pipe(joinAsync([workspace, latestState, tip, document]), ([workspace, latestState, tip, document]) => {
-      if (!workspace) throw new Error("Workspace is undefined");
-      return {workspace, latestState, tip, document} as NoteAndLatestState;
-    }))
+  authors:string[] = []
+
+  private subscribedIndex: NoteIndex | undefined
+
+  private unsubscribe: (() => void) | undefined
+
+  private renderTimer: ReturnType<typeof setTimeout> | undefined
+
+  private moreObserver = new IntersectionObserver(entries => {
+    if (entries.some(e => e.isIntersecting)) this.rowLimit += ROW_PAGE
   })
 
- 
-  activeNotes: StoreSubscriber<AsyncStatus<HoloHashMap<Uint8Array,NoteAndLatestState>>> = new StoreSubscriber(
-    this,
-    () => {
-      const activeNoteHashes = asyncDerived(this.synStore.documentsByTag.get("note"),x=>Array.from(x.keys() as IterableIterator<Uint8Array>))
-      return pipe(activeNoteHashes,
-        docHashes =>  sliceAndJoin(this.noteData as unknown as GetonlyMap<HoloHash, AsyncReadable<Option<NoteAndLatestState>>>, docHashes as Uint8Array[], {errors: "filter_out"})
-        )
-    },
-    () => [this.synStore]
-  );
+  /** The index reports in bursts while it builds: redraw at most every 150ms. */
+  private scheduleRender() {
+    if (this.renderTimer) return
+    this.renderTimer = setTimeout(() => {
+      this.renderTimer = undefined
+      this.requestUpdate()
+    }, 150)
+  }
 
-  archivedNotes: StoreSubscriber<AsyncStatus<HoloHashMap<Uint8Array,NoteAndLatestState>>> = new StoreSubscriber(
-    this,
-    () => {
-      const activeNoteHashes = asyncDerived(this.synStore.documentsByTag.get("arc"),x=>Array.from(x.keys() as IterableIterator<Uint8Array>))
-      return pipe(activeNoteHashes,
-        docHashes =>  sliceAndJoin(this.noteData as unknown as GetonlyMap<HoloHash, AsyncReadable<Option<NoteAndLatestState>>>, docHashes as Uint8Array[], {errors: "filter_out"})
-        )
-    },
-    () => [this.synStore]
-  );
+  connectedCallback() {
+    super.connectedCallback()
+    this.requestUpdate()
+  }
 
+  disconnectedCallback() {
+    super.disconnectedCallback()
+    this.unsubscribe?.()
+    this.unsubscribe = undefined
+    this.subscribedIndex = undefined
+    this.moreObserver.disconnect()
+    if (this.renderTimer) clearTimeout(this.renderTimer)
+    this.renderTimer = undefined
+  }
+
+  rowOf(e: NoteEntry): NoteRow {
+    const doc = e.doc!
+    let authorSort = this.authors.indexOf(doc.author)
+    if (authorSort === -1) {
+      authorSort = this.authors.length
+      this.authors.push(doc.author)
+    }
+    return {
+      hash: e.hash,
+      title: entryDisplayTitle(e),
+      created: doc.created,
+      modified: e.modified,
+      author: doc.author,
+      authorSort,
+      style: doc.editorType,
+      archived: e.archived,
+      tags: e.derived?.tags ?? [],
+      text: e.derived?.text ?? "",
+    }
+  }
+
+  willUpdate(changed: PropertyValues) {
+    if (this.noteIndex && this.noteIndex !== this.subscribedIndex) {
+      this.unsubscribe?.()
+      this.subscribedIndex = this.noteIndex
+      this.unsubscribe = this.noteIndex.subscribe(() => this.scheduleRender())
+    }
+    // A new order or filter starts again from the top.
+    if (["sortColumn", "sortDirection", "showArchived", "tagFilter"].some(k => changed.has(k))) this.rowLimit = ROW_PAGE
+    this.noteRows = this.noteIndex
+      ? this.noteIndex.all().filter(e => e.doc && (this.showArchived || !e.archived)).map(e => this.rowOf(e))
+      : []
+  }
+
+  updated() {
+    // Watch the marker after the last drawn row; observing again reports at
+    // once if it is still in view, so short rows keep filling the page.
+    this.moreObserver.disconnect()
+    const more = this.renderRoot.querySelector("#more")
+    if (more) this.moreObserver.observe(more)
+  }
 
   openNote(noteHash: EntryHash, reveal?: SearchPick["reveal"]) {
     this.dispatchEvent(
@@ -151,18 +184,14 @@ export class AllNotes extends LitElement {
     )
   }
 
-  /** Every listed note, in the list's order, for the search box. */
+  /** Every note the filters let through, in the list's order, for the search box. */
   searchSources(): SearchSource[] {
     return this.doSort([...this.shownRows]).map(note => ({
-      id: encodeHashToBase64(note.entryHash),
-      title: this.displayTitle(note),
-      text: textOf(note.state),
+      id: note.hash,
+      title: note.title,
+      text: note.text,
       archived: note.archived,
     }))
-  }
-
-  displayTitle(note: NoteRow) {
-    return displayTitleOf(textOf(note.state), note.title)
   }
 
   setSort(column: SortColumn, direction:SortDirection) {
@@ -170,49 +199,24 @@ export class AllNotes extends LitElement {
     this.sortDirection = direction
   }
 
-  authors:string[] = []
-
-  @state()
-  noteRows:NoteRow[] = []
-
-  noReset = false
-
   @state()
   error = ""
 
-  processNoteRecord(note: NoteAndLatestState, archived: boolean) : NoteRow {
-    const a = encodeHashToBase64(note.document.action.header.author)
-    let authorSort = this.authors.findIndex(x=>x===a)
-    if (authorSort === -1) {
-      authorSort = this.authors.length
-      this.authors.push(a)
-    }
-    return {
-      title:(decode(note.document.entry.meta!) as any).title,
-      modified: note.tip ? note.tip.action.header.timestamp : undefined,
-      created: note.document.action.header.timestamp,
-      author:note.document.action.header.author,
-      entryHash:note.document.entryHash,
-      state: note.latestState,
-      authorSort,
-      style: (decode(note.document.entry.meta!) as any).editorType,
-      archived,
-      tags: tagsOf(note.latestState)
-    }
-  }
-
-  processNoteRecords(subscriber: StoreSubscriber<AsyncStatus<HoloHashMap<Uint8Array, NoteAndLatestState>>>, archived: boolean) {
-    switch (subscriber.value.status) {
-      case "pending":
-          break;
-      case "error":
-        this.error = subscriber.value.error
-        break;
-      case "complete":
-        this.error = ""
-        subscriber.value.value.forEach((note) => {
-          this.noteRows.push(this.processNoteRecord(note, archived))
-          })
+  /** Archive or restore: move the note between the two syn tags. */
+  async toggleArchived(note: NoteRow) {
+    const hash = decodeHashFromBase64(note.hash)
+    const [from, to] = note.archived ? ["arc", "note"] : ["note", "arc"]
+    // Show it at once, and hold refreshes so one between the two calls does
+    // not see the note under neither tag.
+    this.noteIndex.pause()
+    this.noteIndex.setArchived(note.hash, !note.archived)
+    try {
+      await this.synStore.client.removeDocumentTag(hash, from)
+      await this.synStore.client.tagDocument(hash, to)
+    } catch (e) {
+      console.error("Error archiving note", e)
+    } finally {
+      this.noteIndex.resume()
     }
   }
 
@@ -247,34 +251,14 @@ export class AllNotes extends LitElement {
   renderNote(note: NoteRow) {
     const createDate = new Date(note.created)
     const modifiedDate = note.modified ? new Date(note.modified) : undefined
-    const title = this.displayTitle(note)
+    const title = note.title
+    const open = () => this.openNote(decodeHashFromBase64(note.hash))
     return html`
         <div
           class="note-row"
           tabindex="0"
-          @click=${() =>
-            this.dispatchEvent(
-              new CustomEvent("note-selected", {
-                bubbles: true,
-                composed: true,
-                detail: {
-                  noteHash: note.entryHash,
-                },
-              })
-            )}
-          @keypress=${(e: KeyboardEvent) => {
-            if (e.key === "Enter") {
-              this.dispatchEvent(
-                new CustomEvent("note-selected", {
-                  bubbles: true,
-                  composed: true,
-                  detail: {
-                    noteHash: note.entryHash,
-                  },
-                })
-              );
-            }
-          }}
+          @click=${open}
+          @keypress=${(e: KeyboardEvent) => { if (e.key === "Enter") open() }}
         >
           <span class="note-title" style="font-size: 18px;">
             ${title}
@@ -298,34 +282,14 @@ export class AllNotes extends LitElement {
             ${note.style === "richtext" ? msg("Rich Text") : msg("Markdown")}
           </span>
           <span class="note-author">
-            <agent-avatar .agentPubKey=${note.author}></agent-avatar>
+            <agent-avatar .agentPubKey=${decodeHashFromBase64(note.author)}></agent-avatar>
           </span>
           <span class="note-controls"> 
           <sl-icon-button 
           .src=${wrapPathInSvg(note.archived ? mdiRestore : mdiDelete)}
-          @click=${async (e:MouseEvent) => {
+          @click=${(e:MouseEvent) => {
             e.stopPropagation()
-            const nB64 = encodeHashToBase64(note.entryHash)
-            const idx = this.noteRows.findIndex(n=>encodeHashToBase64(n.entryHash) === nB64)
-
-            if (idx >= 0) {
-              if (note.archived) {
-                await this.synStore.client.removeDocumentTag(note.entryHash, "arc")
-                await this.synStore.client.tagDocument(note.entryHash, "note")
-                this.noteRows[idx].archived = false
-              }
-              else {
-                if (this.showArchived) {
-                  this.noteRows[idx].archived = true
-                } else {
-                  this.noteRows.splice(idx,1)
-                }
-                await this.synStore.client.removeDocumentTag(note.entryHash, "note")
-                await this.synStore.client.tagDocument(note.entryHash, "arc")
-              }
-              this.noReset = true
-              this.requestUpdate();
-            }
+            this.toggleArchived(note)
           }}>
           </sl-icon-button>
           </span>
@@ -357,18 +321,9 @@ export class AllNotes extends LitElement {
   }
 
   render() {
-    // While a store reloads (a note was just added) it reports "pending":
-    // keep the rows already shown rather than flash an empty list.
-    const pending = this.activeNotes.value.status === "pending"
-      || (this.showArchived && this.archivedNotes.value.status === "pending")
-    if (!this.noReset && !(pending && this.noteRows.length > 0)) {
-      this.noteRows = []
-      this.processNoteRecords(this.activeNotes, false)
-      if (this.showArchived)
-        this.processNoteRecords(this.archivedNotes, true)
-
-    }
-    else this.noReset = false
+    const { phase, done, total } = this.noteIndex?.status ?? { phase: "starting", done: 0, total: 0 }
+    const starting = phase === "starting"
+    const rows = this.doSort([...this.shownRows])
 
     return html`
       <div class="notes">
@@ -384,6 +339,11 @@ export class AllNotes extends LitElement {
           >
             show archived
           </sl-checkbox>
+          ${starting || phase === "indexing" ? html`<span class="loading">
+            <sl-spinner></sl-spinner>
+            ${starting ? msg("Loading notes") : html`${msg("Indexing notes")} ${done}/${total}`}
+          </span>` : ""}
+          ${this.noteIndex?.status.error ? html`<span class="loading" title=${this.noteIndex.status.error}>${msg("Could not refresh the notes")}</span>` : ""}
           ${this.renderTagFilter()}
           <span style="flex: 1;"></span>
           <search-box
@@ -436,13 +396,18 @@ export class AllNotes extends LitElement {
           </span>
 
         </div>
-        ${(this.shownRows.length > 0) ? this.doSort([...this.shownRows]).map(n=>this.renderNote(n)) :html`
+        ${(rows.length > 0) ? html`
+          ${rows.slice(0, this.rowLimit).map(n=>this.renderNote(n))}
+          ${rows.length > this.rowLimit ? html`<div id="more" class="more">
+            ${msg("Showing")} ${this.rowLimit}/${rows.length}
+          </div>` : ""}
+        ` :html`
           <div
             class="row"
             style="flex: 1; justify-content: center; align-items: center"
           >
             <span class="placeholder" style="margin: 24px;"
-              >${msg("No notes to display.")}</span
+              >${starting ? msg("Loading notes…") : msg("No notes to display.")}</span
             >
           </div>
           `}
@@ -505,6 +470,17 @@ export class AllNotes extends LitElement {
         display:flex;
         width:20px;
         justify-content:center;
+      }
+      .loading {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: #666;
+      }
+      .more {
+        padding: 12px;
+        text-align: center;
+        color: #666;
       }
       .row-tag {
         margin-left: 6px;

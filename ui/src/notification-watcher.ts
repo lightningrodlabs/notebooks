@@ -1,33 +1,26 @@
-import { encodeHashToBase64, LazyHoloHashMap } from '@holochain/client';
-import { AsyncReadable, pipe, joinAsync, sliceAndJoin, asyncDerived } from '@holochain-open-dev/stores';
-import { GetonlyMap } from '@holochain-open-dev/utils';
-import { SynStore, WorkspaceStore } from '@holochain-syn/core';
-import { decode } from '@msgpack/msgpack';
-import { TextEditorEphemeralState, TextEditorState } from './grammar';
+import { NoteIndex } from './note-index';
 import { NoteComments, PendingNotification, pendingNotifications } from './comments/notifications';
 
 const SEEN_CAP = 2000;
 const DEBOUNCE_MS = 1500;
 
 /**
- * Watches every note's latest state for new mentions of this agent and new
- * assignments to it, and hands them to `deliver` once each. What has been
- * delivered is remembered per agent in localStorage. Nothing is marked seen
- * while there is no deliverer (outside Moss), so events wait until there is.
+ * Watches the note index for new mentions of this agent and new assignments
+ * to it, and hands them to `deliver` once each. What has been delivered is
+ * remembered per agent in localStorage. Nothing is marked seen while there
+ * is no deliverer (outside Moss), so events wait until there is.
  *
- * The latest state of a note someone else is editing advances when their
- * session commits (every 30s or 200 edits), so that is the delay for a
- * mention made in a note this agent does not have open.
+ * The index holds each note's comments as of its last commit, so a mention
+ * made in a note this agent does not have open arrives after the author's
+ * session commits and the index next refreshes.
  */
 export class NotificationWatcher {
   private unsubscribe: (() => void) | undefined;
 
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  private latest: NoteComments[] = [];
-
   constructor(
-    private synStore: SynStore,
+    private index: NoteIndex,
     private me: string,
     private deliver: () => ((items: PendingNotification[]) => Promise<void> | void) | undefined
   ) {}
@@ -54,28 +47,10 @@ export class NotificationWatcher {
 
   start() {
     this.unsubscribe?.();
-    const noteData = new LazyHoloHashMap((documentHash: Uint8Array) => {
-      const docStore = this.synStore.documents.get(documentHash)!;
-      const workspace = pipe(
-        docStore.allWorkspaces,
-        ws => Array.from(ws.values() as IterableIterator<WorkspaceStore<TextEditorState, TextEditorEphemeralState> | undefined>)[0]
-      );
-      const latestState = pipe(workspace, w => w!.latestState);
-      return pipe(joinAsync([latestState, docStore.record]), ([state, record]) => ({
-        noteHash: encodeHashToBase64(documentHash),
-        title: record?.entry?.meta ? ((decode(record.entry.meta) as { title?: string }) ?? {}).title ?? '' : '',
-        comments: Object.values(state?.comments ?? {}),
-      }) as NoteComments);
+    this.unsubscribe = this.index.subscribe(changed => {
+      if (changed.size > 0) this.schedule();
     });
-    const hashes = asyncDerived(this.synStore.documentsByTag.get('note'), m => Array.from(m.keys() as IterableIterator<Uint8Array>));
-    const all = pipe(hashes, hs =>
-      sliceAndJoin(noteData as unknown as GetonlyMap<Uint8Array, AsyncReadable<NoteComments>>, hs, { errors: 'filter_out' })
-    );
-    this.unsubscribe = all.subscribe(status => {
-      if (status.status !== 'complete') return;
-      this.latest = Array.from(status.value.values()) as NoteComments[];
-      this.schedule();
-    });
+    this.schedule();
   }
 
   /** Re-check now, e.g. after a deliverer became available. */
@@ -88,7 +63,11 @@ export class NotificationWatcher {
     const deliver = this.deliver();
     if (!deliver) return;
     const seen = this.loadSeen();
-    const pending = pendingNotifications(this.latest, this.me, seen);
+    const notes: NoteComments[] = this.index
+      .all()
+      .filter(e => e.derived && e.derived.comments.length > 0)
+      .map(e => ({ noteHash: e.hash, title: e.doc?.title ?? '', comments: e.derived!.comments }));
+    const pending = pendingNotifications(notes, this.me, seen);
     if (pending.length === 0) return;
     for (const p of pending) seen.add(p.key);
     this.saveSeen(seen);

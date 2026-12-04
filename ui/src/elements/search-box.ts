@@ -1,4 +1,4 @@
-import { css, html, LitElement } from "lit";
+import { css, html, LitElement, PropertyValues } from "lit";
 import { customElement, property, query, state } from "lit/decorators.js";
 import { msg } from "@lit/localize";
 import { wrapPathInSvg } from "@holochain-open-dev/elements";
@@ -6,7 +6,7 @@ import { mdiMagnify } from "@mdi/js";
 import SlInput from "@shoelace-style/shoelace/dist/components/input/input.js";
 import "@shoelace-style/shoelace/dist/components/icon/icon.js";
 import "@shoelace-style/shoelace/dist/components/icon-button/icon-button.js";
-import { findHits, Reveal } from "../search.js";
+import { findHits, Reveal, SearchHit } from "../search.js";
 
 /** Something to search: a note's title and markdown text. */
 export interface SearchSource {
@@ -24,6 +24,18 @@ export interface SearchPick {
 
 /** Hits listed per note, when searching several, before the rest are summarised as a count. */
 const HITS_PER_NOTE = 20;
+
+/** Notes whose hits are drawn at first, and added by "Show more". */
+const NOTES_PER_PAGE = 20;
+
+/** How long typing must pause before the search runs. */
+const SEARCH_DELAY_MS = 150;
+
+interface SearchResult {
+  source: SearchSource;
+  hits: SearchHit[];
+  total: number;
+}
 
 /** Query and panel state by `memory` key, so they survive the element being re-created. */
 const remembered = new Map<string, { query: string; open: boolean }>();
@@ -77,6 +89,49 @@ export class SearchBox extends LitElement {
   @state()
   query = "";
 
+  /**
+   * The query the results are for. It trails `query` by a short pause, so a
+   * keystroke shows in the box at once instead of waiting for a search of
+   * every note and a redraw of every hit.
+   */
+  @state()
+  private searched = "";
+
+  private searchTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Results for `searched`, computed when it or the sources change. */
+  private results: SearchResult[] = [];
+
+  /** How many result notes are drawn. */
+  @state()
+  private notesShown = NOTES_PER_PAGE;
+
+  /** Each source's text lower-cased, kept while the text is unchanged. */
+  private lowered = new Map<string, { text: string; lower: string }>();
+
+  private lowerOf(source: SearchSource): string {
+    const cached = this.lowered.get(source.id);
+    if (cached && cached.text === source.text) return cached.lower;
+    const lower = source.text.toLowerCase();
+    this.lowered.set(source.id, { text: source.text, lower });
+    return lower;
+  }
+
+  willUpdate(changed: PropertyValues) {
+    if (changed.has("searched")) this.notesShown = NOTES_PER_PAGE;
+    if (!changed.has("searched") && !changed.has("sources") && !changed.has("open")) return;
+    const query = this.searched.trim();
+    if (!this.open || !query) {
+      this.results = [];
+      return;
+    }
+    const single = this.sources.length === 1;
+    const q = query.toLowerCase();
+    this.results = this.sources
+      .map(source => ({ source, ...findHits(source.text, query, single ? Infinity : HITS_PER_NOTE, this.lowerOf(source)) }))
+      .filter(r => r.total > 0 || (!single && r.source.title.toLowerCase().includes(q)));
+  }
+
   @state()
   open = false;
 
@@ -95,6 +150,7 @@ export class SearchBox extends LitElement {
     const r = remembered.get(this.memory);
     if (this.memory && r) {
       this.query = r.query;
+      this.searched = r.query;
       this.open = r.open;
     }
     this.expanded = !!this.query.trim();
@@ -107,6 +163,7 @@ export class SearchBox extends LitElement {
     window.removeEventListener("resize", this.onResize);
     document.removeEventListener("pointerdown", this.onPointerDown);
     document.removeEventListener("keydown", this.onKeyDown);
+    if (this.searchTimer) clearTimeout(this.searchTimer);
     super.disconnectedCallback();
   }
 
@@ -131,6 +188,15 @@ export class SearchBox extends LitElement {
     this.query = query;
     this.active = -1;
     this.setOpen(!!query.trim());
+    if (this.searchTimer) clearTimeout(this.searchTimer);
+    if (!query.trim()) {
+      this.searched = query;
+    } else {
+      this.searchTimer = setTimeout(() => {
+        this.searchTimer = undefined;
+        this.searched = query;
+      }, SEARCH_DELAY_MS);
+    }
   }
 
   private setOpen(open: boolean) {
@@ -203,12 +269,13 @@ export class SearchBox extends LitElement {
   };
 
   private renderResults() {
-    const query = this.query.trim();
+    const query = this.searched.trim();
+    if (!query) return html`<div class="summary">${msg("Searching…")}</div>`;
     const single = this.sources.length === 1;
-    const results = this.sources
-      .map(source => ({ source, ...findHits(source.text, query, single ? Infinity : HITS_PER_NOTE) }))
-      .filter(r => r.total > 0 || (!single && r.source.title.toLowerCase().includes(query.toLowerCase())));
+    const { results } = this;
     const total = results.reduce((n, r) => n + r.total, 0);
+    // The counts cover every match; only the first notes' hits are drawn.
+    const shown = single ? results : results.slice(0, this.notesShown);
     const picks: SearchPick[] = [];
     this.picks = picks;
     const matches = (n: number) => `${n} ${n === 1 ? msg("match") : msg("matches")}`;
@@ -217,7 +284,7 @@ export class SearchBox extends LitElement {
       <div class="summary">
         ${single ? matches(total) : html`${matches(total)} ${msg("in")} ${results.length} ${results.length === 1 ? msg("note") : msg("notes")}`}
       </div>
-      ${results.map(r => html`
+      ${shown.map(r => html`
         <div class="note">
           ${single ? "" : html`
             <div class="title" tabindex="0"
@@ -242,6 +309,11 @@ export class SearchBox extends LitElement {
           ${r.total > r.hits.length ? html`<div class="more">${msg("and")} ${r.total - r.hits.length} ${msg("more")}</div>` : ""}
         </div>
       `)}
+      ${results.length > shown.length ? html`
+        <div class="more-notes" tabindex="0"
+          @click=${() => { this.notesShown += NOTES_PER_PAGE; }}
+          @keypress=${(e: KeyboardEvent) => { if (e.key === "Enter") this.notesShown += NOTES_PER_PAGE; }}
+        >${msg("Show more")} (${results.length - shown.length} ${msg("more notes")})</div>` : ""}
     `;
   }
 
@@ -348,6 +420,12 @@ export class SearchBox extends LitElement {
     .hit mark {
       background: #fde68a;
       border-radius: 2px;
+    }
+    .more-notes {
+      padding: 8px 12px;
+      cursor: pointer;
+      text-align: center;
+      color: var(--sl-color-primary-600);
     }
     .more {
       color: #666;

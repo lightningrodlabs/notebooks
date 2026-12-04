@@ -1,7 +1,7 @@
 import { wrapPathInSvg } from '@holochain-open-dev/elements';
 import { Hrl } from '@holochain-open-dev/utils';
 import { SynClient, SynStore } from '@holochain-syn/core';
-import { AppClient, CellType, ProvisionedCell, RoleName, ZomeName } from '@holochain/client';
+import { AppClient, CellType, ProvisionedCell, RoleName, ZomeName, decodeHashFromBase64 } from '@holochain/client';
 import {
   WeaveClient,
   AppletServices,
@@ -14,6 +14,7 @@ import {
 import { msg } from '@lit/localize';
 import { mdiNotebook, mdiNotebookOutline } from '@mdi/js';
 import { decode } from '@msgpack/msgpack';
+import { ZomeNoteBackend } from './note-index-backend';
 import { NoteMeta } from './types';
 
 // First define your AppletServices that We can call on your applet
@@ -71,25 +72,16 @@ export const appletServices: AppletServices = {
     weServices: WeaveServices,
     searchFilter: string
   ): Promise<Array<WAL>> => {
-    const client = new SynClient(appletClient, 'notebooks');
-
-    const documentsLinks = await client.getDocumentsWithTag('note');
-    const documents = await Promise.all(
-      documentsLinks.map(rh => client.getDocument(rh.target))
-    );
+    // Two batch calls, whatever the number of notes.
+    const backend = new ZomeNoteBackend(appletClient);
+    const live = (await backend.listHeads()).filter(h => !h.archived).map(h => h.hash);
+    const documents = await backend.getDocuments(live);
     const appInfo = await appletClient.appInfo();
     const dnaHash = (appInfo?.cell_info.notebooks[0].value as ProvisionedCell).cell_id[0];
-
+    const query = searchFilter.toLowerCase();
 
     return documents
-      .filter(r => !!r)
-      .filter(r => {
-        const noteMeta = decode(r!.entry.meta!) as NoteMeta;
-
-        return noteMeta.title
-          .toLowerCase()
-          .includes(searchFilter.toLowerCase());
-      })
-      .map(r => ({ hrl: [dnaHash, r!.entryHash], context: {} }));
+      .filter(d => d.title.toLowerCase().includes(query))
+      .map(d => ({ hrl: [dnaHash, decodeHashFromBase64(d.hash)], context: {} }));
   },
 };

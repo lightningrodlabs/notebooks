@@ -2,9 +2,7 @@ import { css, html, LitElement } from "lit";
 import { customElement, query, state } from "lit/decorators.js";
 import { consume } from "@lit/context";
 import { localized, msg } from "@lit/localize";
-import { decode } from "@msgpack/msgpack";
-import { synContext, SynStore, DocumentStore } from "@holochain-syn/core";
-import { toPromise } from "@holochain-open-dev/stores";
+import { synContext, SynStore } from "@holochain-syn/core";
 import { sharedStyles } from "@holochain-open-dev/elements";
 
 import "@shoelace-style/shoelace/dist/components/button/button.js";
@@ -12,6 +10,7 @@ import "@shoelace-style/shoelace/dist/components/checkbox/checkbox.js";
 import "@shoelace-style/shoelace/dist/components/progress-bar/progress-bar.js";
 
 import { createNote } from "../index.js";
+import { NoteIndex, noteIndexContext } from "../note-index.js";
 import {
   MarkdownNote,
   MarkdownPlan,
@@ -31,6 +30,9 @@ import {
 export class MarkdownImport extends LitElement {
   @consume({ context: synContext })
   synStore!: SynStore;
+
+  @consume({ context: noteIndexContext })
+  noteIndex!: NoteIndex;
 
   @query("#pick-zip") _zipInput!: HTMLInputElement;
 
@@ -82,20 +84,10 @@ export class MarkdownImport extends LitElement {
     this.result = undefined;
   }
 
-  /** Titles of every note, archived ones included. */
+  /** Titles of every note, archived ones included, from the note index. */
   async loadExistingTitles(): Promise<Set<string>> {
-    const titles = new Set<string>();
-    for (const tag of ["note", "arc"]) {
-      const docs = await toPromise(this.synStore.documentsByTag.get(tag));
-      for (const docStore of Array.from(docs.values() as IterableIterator<DocumentStore<any, any> | undefined>)) {
-        if (docStore) {
-          const record = await toPromise(docStore.record);
-          const title = (decode(record.entry.meta!) as { title?: string }).title;
-          if (title) titles.add(title);
-        }
-      }
-    }
-    return titles;
+    await this.noteIndex.listed;
+    return new Set(this.noteIndex.all().map((e) => e.doc?.title).filter((t): t is string => !!t));
   }
 
   async choose(e: Event) {
