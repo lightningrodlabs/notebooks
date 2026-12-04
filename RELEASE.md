@@ -18,6 +18,12 @@ new network: 0.7.1 changed the capability-grant format, so these zomes cannot
 start on a 0.7.0 conductor, and the 0.7.0 line (`happ-v0.7.0`) cannot see it.
 It needs Moss 0.16.0-rc.1 or later. Move notes from 0.7.x with Export/Import.
 
+DNA version 0.9.0 adds the `notebooks` coordinator zome, which reads the note
+list in batches for the note index. The happ was rebuilt for it, so 0.9.0 is a
+new network and the 0.8.0 line (`happ-v0.8.0`) cannot see it. The Holochain,
+syn and profiles versions and the Moss requirement are the same as 0.8.0. Move
+notes from 0.8.0 with Export/Import.
+
 ## Why the happ is frozen (never rebuilt)
 
 The zome wasm embeds the builder's absolute paths (`~/.cargo/...` and source
