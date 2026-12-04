@@ -13,11 +13,12 @@ export async function createNote(
   text: string | undefined = undefined,
   editorType: EditorType = "markdown",
   comments: ExportedComment[] | undefined = undefined,
+  tags: string[] = [],
 ): Promise<EntryHash> {
   // The initial state is built here rather than through synStore.createDocument
   // so that imported comment marks can be part of it (createDocument only
   // takes a plain object).
-  const doc = initialStateWithComments(text ?? "", comments);
+  const doc = initialStateWithComments(text ?? "", comments, tags);
   const meta = {
     title,
     author: synStore.client.client.myPubKey,

@@ -53,6 +53,7 @@ export class NotificationWatcher {
   }
 
   start() {
+    this.unsubscribe?.();
     const noteData = new LazyHoloHashMap((documentHash: Uint8Array) => {
       const docStore = this.synStore.documents.get(documentHash)!;
       const workspace = pipe(
@@ -100,6 +101,7 @@ export class NotificationWatcher {
 
   stop() {
     this.unsubscribe?.();
+    this.unsubscribe = undefined;
     if (this.timer) clearTimeout(this.timer);
   }
 }

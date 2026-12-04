@@ -1,6 +1,7 @@
 import { AgentPubKey, encodeHashToBase64 } from '@holochain/client';
 import * as Automerge from '@automerge/automerge';
 import { Comment, markName } from './comments/types';
+import { tagKey } from './tags';
 
 /** A participant's selection: an Automerge cursor into `body` plus the selection length. */
 export interface AgentSelection {
@@ -13,6 +14,8 @@ export type TextEditorState = {
   body?: string;
   /** Comment records keyed by id; each one's range is the mark `comment:<id>` on `body`. */
   comments?: Record<string, Comment>;
+  /** The note's tags; see tags.ts. */
+  tags?: string[];
 };
 
 export interface AddCommentInput {
@@ -64,6 +67,21 @@ export const textEditorGrammar = {
       changeSelection(from: number, characterCount: number) {
         const safeFrom = Math.max(0, Math.min(from, len()));
         setCursor(safeFrom, characterCount);
+      },
+
+      /** Add a tag unless the note has it already, in any case. */
+      addTag(tag: string) {
+        const t = tag.trim();
+        if (!t) return;
+        if (!Array.isArray(state.tags)) state.tags = [];
+        if (!state.tags.some(x => tagKey(x) === tagKey(t))) state.tags.push(t);
+      },
+      /** Remove a tag, matched without regard to case. */
+      removeTag(tag: string) {
+        if (!Array.isArray(state.tags)) return;
+        for (let i = state.tags.length - 1; i >= 0; i -= 1) {
+          if (tagKey(state.tags[i]) === tagKey(tag)) state.tags.splice(i, 1);
+        }
       },
 
       addComment(input: AddCommentInput) {

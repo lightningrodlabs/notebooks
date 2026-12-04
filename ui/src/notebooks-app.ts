@@ -1,4 +1,4 @@
-import { LitElement, css, html } from "lit";
+import { LitElement, PropertyValues, css, html } from "lit";
 import * as Automerge from "@automerge/automerge";
 import { customElement, property, query, state } from "lit/decorators.js";
 import {
@@ -73,10 +73,12 @@ import "./elements/markdown-note.js";
 import "./elements/richtext-note.js";
 import "./elements/rendered-note.js";
 import "./elements/all-notes.js";
+import "./elements/markdown-import.js";
 import { createNote } from "./index.js";
 import { appletServices } from "./we-applet.js";
 import { NoteMeta, NoteWorkspace, Notebook, noteMetaB64ToRaw, noteMetaToB64 } from "./types.js";
 import { textOf } from "./text";
+import { parseTags, tagsOf } from "./tags";
 import { mainView } from "./views";
 import type { Reveal } from "./search";
 import { TextEditorState } from "./grammar";
@@ -133,6 +135,13 @@ export class NotebooksApp extends LitElement {
   @state()
   exporting = false
 
+  @state()
+  importingMarkdown = false
+
+  /** Tag keys the note list is filtered by. */
+  @state()
+  tagFilter: string[] = []
+
   @provide({ context: profilesStoreContext })
   @property()
   _profilesStore!: ProfilesStore;
@@ -150,6 +159,9 @@ export class NotebooksApp extends LitElement {
 
   @query("#file-input")
   _fileInput!: HTMLElement
+
+  @query("#markdown-dialog")
+  _markdownDialog!: SlDialog
 
   @query("#about-dialog")
   _aboutDialog!: SlDialog
@@ -295,6 +307,26 @@ export class NotebooksApp extends LitElement {
 
   private _notificationWatcher: NotificationWatcher | undefined;
 
+  private _watcherPaused = false;
+
+  /**
+   * Pause the notification watcher while an import runs. It subscribes to
+   * every note's live state, so each imported note would add pollers and a
+   * state load, and every later note would cost more than the one before.
+   * On resume it reads all notes once, so mentions made meanwhile still arrive.
+   */
+  willUpdate(changed: PropertyValues) {
+    if (!changed.has("importing") && !changed.has("importingMarkdown")) return
+    const busy = this.importing || this.importingMarkdown
+    if (busy && !this._watcherPaused) {
+      this._notificationWatcher?.stop()
+      this._watcherPaused = true
+    } else if (!busy && this._watcherPaused) {
+      this._watcherPaused = false
+      this._notificationWatcher?.start()
+    }
+  }
+
   async connectToHolochain() {
     const { view, profilesClient, client, weaveClient } = await this.buildClient();
     this._synStore = new SynStore(new SynClient(client as unknown as ConstructorParameters<typeof SynClient>[0], "notebooks"), true);
@@ -363,7 +395,7 @@ export class NotebooksApp extends LitElement {
             const doc = (tip
               ? await docStore.resolveCommitState(tip)
               : stateFromDocument(record.entry)) as Automerge.Doc<TextEditorState>
-            workspaces.push({ name, note: textOf(doc), comments: exportComments(doc) })
+            workspaces.push({ name, note: textOf(doc), comments: exportComments(doc), tags: tagsOf(doc) })
             freeDoc(doc) // wasm docs are never reclaimed by the GC
           }
         }
@@ -374,6 +406,13 @@ export class NotebooksApp extends LitElement {
       }
     }
     return notes
+  }
+
+  /** Leave a note for the list of notes carrying one tag. */
+  showTagged(key: string) {
+    if (this.view.type !== "note") return
+    this.tagFilter = [key]
+    this.view = { type: "main" }
   }
 
   async doExport() {
@@ -396,7 +435,7 @@ export class NotebooksApp extends LitElement {
       try {
         const noteMeta = noteMetaB64ToRaw(n.meta)
         const ws = n.workspaces[0]
-        created.push(await createNote(this._synStore, noteMeta.title, noteMeta.attachedToHrl, noteTextFromExport(ws?.note), noteMeta.editorType || "markdown", ws?.comments))
+        created.push(await createNote(this._synStore, noteMeta.title, noteMeta.attachedToHrl, noteTextFromExport(ws?.note), noteMeta.editorType || "markdown", ws?.comments, parseTags(ws?.tags)))
       } catch (e) {
         console.error("Error importing note", n?.meta?.title, e)
       }
@@ -500,6 +539,7 @@ export class NotebooksApp extends LitElement {
                     @close=${()=>this.view = {
                       type: "main",
                     }}
+                    @tag-selected=${(e: CustomEvent) => this.showTagged(e.detail.key)}
                     .reveal=${this.view.type === "note" ? this.view.reveal : undefined}
                     .standalone=${this.view.type === "standalone-note"} 
                     style="flex: 1;">
@@ -509,6 +549,7 @@ export class NotebooksApp extends LitElement {
                   @close=${()=>this.view = {
                     type: "main",
                   }}
+                  @tag-selected=${(e: CustomEvent) => this.showTagged(e.detail.key)}
                   .reveal=${this.view.type === "note" ? this.view.reveal : undefined}
                     .standalone=${this.view.type === "standalone-note"} 
                   style="flex: 1;">
@@ -530,9 +571,18 @@ export class NotebooksApp extends LitElement {
         <div class="flex-scrollable-container">
           <div class="flex-scrollable-y">
             <div class="column" style="flex: 1; margin: 16px">
-              ${ this._synStore ? html`
+              ${ this.importing || this.importingMarkdown ? html`
+              <!-- Off the page during an import: the list subscribes to live
+                   stores for every note it shows, so each imported note would
+                   add pollers and slow every later step. -->
+              <div class="row" style="flex: 1; justify-content: center; margin: 24px;">
+                ${msg("Importing notes. The list will return when the import finishes.")}
+              </div>
+              ` : this._synStore ? html`
               <all-notes
                 style="flex: 1;"
+                .tagFilter=${this.tagFilter}
+                @tag-filter-changed=${(e: CustomEvent) => { this.tagFilter = e.detail }}
                 @note-selected=${(e: CustomEvent) => {
                   this.view = {
                     type: "note",
@@ -694,10 +744,20 @@ export class NotebooksApp extends LitElement {
             @click=${() => this._fileInput.click()}
             .loading=${this.importing}
             >
-            Import Notes
-          </sl-button> 
+            Import Notebooks export (.json)
+          </sl-button>
+          <sl-button
+            @click=${() => { this._settings.hide(); this._markdownDialog.show() }}
+            >
+            Import markdown files
+          </sl-button>
 
           </sl-dialog>
+      <sl-dialog id="markdown-dialog" label="Import markdown files"
+        @import-running=${(e: CustomEvent) => { this.importingMarkdown = e.detail }}
+        @sl-request-close=${(e: any) => { if ((this.shadowRoot!.querySelector("markdown-import") as any)?.running) e.preventDefault() }}>
+        <markdown-import></markdown-import>
+      </sl-dialog>
       <sl-dialog label="Notebooks: UI v${__APP_VERSION__} for DNA v${__DNA_VERSION__}" id="about-dialog" width={600} >
           <div class="about">
               <p>Notebooks is a demonstration Holochain app built by Lighning Rod Labs.</p>

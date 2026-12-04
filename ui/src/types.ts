@@ -51,6 +51,8 @@ export interface NoteWorkspace {
   note: string,
   /** Absent in exports made before comments existed. */
   comments?: ExportedComment[],
+  /** Absent in exports made before tags existed. */
+  tags?: string[],
 }
 
 export interface Notebook {

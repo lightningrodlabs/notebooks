@@ -23,9 +23,13 @@ export function exportComments(doc: Automerge.Doc<TextEditorState>): ExportedCom
   });
 }
 
-/** A note's initial Automerge doc: the text plus imported comment records and marks. */
-export function initialStateWithComments(text: string, comments: ExportedComment[] | undefined): Automerge.Doc<TextEditorState> {
-  const doc = Automerge.from<TextEditorState>({ body: text });
+/** A note's initial Automerge doc: the text, its tags, and imported comment records and marks. */
+export function initialStateWithComments(
+  text: string,
+  comments: ExportedComment[] | undefined,
+  tags: string[] = [],
+): Automerge.Doc<TextEditorState> {
+  const doc = Automerge.from<TextEditorState>(tags.length > 0 ? { body: text, tags: [...tags] } : { body: text });
   if (!comments || comments.length === 0) return doc;
   return Automerge.change(doc, s => {
     s.comments = {};

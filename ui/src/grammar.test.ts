@@ -96,3 +96,19 @@ describe('my cursor after typing at the end of the text', () => {
     expect(cursorToPosition(d.state, d.eph[meB64].cursor)).toBe(3);
   });
 });
+
+describe('tags in the grammar', () => {
+  it('adds without case repeats and removes in any case', async () => {
+    const Automerge = await import('@automerge/automerge');
+    const { textEditorGrammar } = await import('./grammar');
+    const me = new Uint8Array(39);
+    let doc = Automerge.from<any>({ body: '' });
+    doc = Automerge.change(doc, (s: any) => {
+      const g = textEditorGrammar.changes(me as any, s, {});
+      g.addTag('Holo'); g.addTag('holo'); g.addTag(' x ');
+    });
+    expect(doc.tags).toEqual(['Holo', 'x']);
+    doc = Automerge.change(doc, (s: any) => textEditorGrammar.changes(me as any, s, {}).removeTag('HOLO'));
+    expect(doc.tags).toEqual(['x']);
+  });
+});

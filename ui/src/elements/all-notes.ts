@@ -15,7 +15,7 @@ import { GetonlyMap, EntryRecord } from "@holochain-open-dev/utils";
 import { synContext, SynStore, Document, WorkspaceStore, Commit } from "@holochain-syn/core";
 import { consume } from "@lit/context";
 import { css, html, LitElement } from "lit";
-import { customElement, query, state } from "lit/decorators.js";
+import { customElement, property, query, state } from "lit/decorators.js";
 import { decode } from "@msgpack/msgpack";
 import { localized, msg } from "@lit/localize";
 import { sharedStyles, wrapPathInSvg } from "@holochain-open-dev/elements";
@@ -31,8 +31,13 @@ import { ActionHash, AgentPubKey, decodeHashFromBase64, encodeHashToBase64, Entr
 import SlCheckbox from "@shoelace-style/shoelace/dist/components/checkbox/checkbox.js";
 import { SortDirection } from "./column-label.js";
 import { TextEditorEphemeralState, TextEditorState } from "../grammar.js";
-import { textOf } from "../text.js";
+import { displayTitleOf, textOf } from "../text.js";
 import "./search-box.js";
+import "@shoelace-style/shoelace/dist/components/tag/tag.js";
+import "@shoelace-style/shoelace/dist/components/dropdown/dropdown.js";
+import "@shoelace-style/shoelace/dist/components/menu/menu.js";
+import "@shoelace-style/shoelace/dist/components/menu-item/menu-item.js";
+import { hasAllTags, tagCounts, tagKey, tagsOf } from "../tags.js";
 import { SearchPick, SearchSource } from "./search-box.js";
 
 enum SortColumn {
@@ -52,7 +57,8 @@ type NoteRow = {
   state: TextEditorState,
   authorSort: number,
   style: string,
-  archived: boolean
+  archived: boolean,
+  tags: string[]
 }
 
 export interface NoteAndLatestState {
@@ -76,6 +82,19 @@ export class AllNotes extends LitElement {
 
   @state()
   showArchived = false
+
+  /** Tag keys a note must all carry to be listed; owned by the app. */
+  @property({ attribute: false })
+  tagFilter: string[] = []
+
+  setTagFilter(keys: string[]) {
+    this.dispatchEvent(new CustomEvent("tag-filter-changed", { bubbles: true, composed: true, detail: keys }))
+  }
+
+  /** The rows the tag filter lets through. */
+  get shownRows(): NoteRow[] {
+    return this.tagFilter.length ? this.noteRows.filter(n => hasAllTags(n.tags, this.tagFilter)) : this.noteRows
+  }
 
   noteData = new LazyHoloHashMap( documentHash => {
     const docStore = this.synStore.documents.get(documentHash)
@@ -134,7 +153,7 @@ export class AllNotes extends LitElement {
 
   /** Every listed note, in the list's order, for the search box. */
   searchSources(): SearchSource[] {
-    return this.doSort([...this.noteRows]).map(note => ({
+    return this.doSort([...this.shownRows]).map(note => ({
       id: encodeHashToBase64(note.entryHash),
       title: this.displayTitle(note),
       text: textOf(note.state),
@@ -143,8 +162,7 @@ export class AllNotes extends LitElement {
   }
 
   displayTitle(note: NoteRow) {
-    const match = /^(#+ +)*(.*)/.exec(textOf(note.state));
-    return match ? match[2] : note.title
+    return displayTitleOf(textOf(note.state), note.title)
   }
 
   setSort(column: SortColumn, direction:SortDirection) {
@@ -178,7 +196,8 @@ export class AllNotes extends LitElement {
       state: note.latestState,
       authorSort,
       style: (decode(note.document.entry.meta!) as any).editorType,
-      archived
+      archived,
+      tags: tagsOf(note.latestState)
     }
   }
 
@@ -260,6 +279,13 @@ export class AllNotes extends LitElement {
           <span class="note-title" style="font-size: 18px;">
             ${title}
             ${note.archived ? html`<span class="archived">${msg("Archived")}</span>`:""}
+            ${note.tags.map(tag => html`<sl-tag size="small" pill class="row-tag"
+              title="${msg("Show notes tagged")} ${tag}"
+              @click=${(e: MouseEvent) => {
+                e.stopPropagation()
+                const key = tagKey(tag)
+                if (!this.tagFilter.includes(key)) this.setTagFilter([...this.tagFilter, key])
+              }}>${tag}</sl-tag>`)}
           </span>
         
           <span class="note-modified">
@@ -309,8 +335,33 @@ export class AllNotes extends LitElement {
   }
  
 
+  /** Active tag filters as removable chips, and a menu of every tag with its count. */
+  renderTagFilter() {
+    const counts = tagCounts(this.noteRows.map(n => n.tags))
+    if (counts.length === 0 && this.tagFilter.length === 0) return ""
+    const label = new Map(counts.map(c => [c.key, c.label]))
+    return html`
+      <sl-dropdown hoist>
+        <sl-button slot="trigger" size="small" caret>${msg("Tags")}</sl-button>
+        <sl-menu class="tag-menu" @sl-select=${(e: CustomEvent) => {
+          const key = e.detail.item.value as string
+          this.setTagFilter(this.tagFilter.includes(key) ? this.tagFilter.filter(k => k !== key) : [...this.tagFilter, key])
+        }}>
+          ${counts.map(c => html`<sl-menu-item type="checkbox" value=${c.key} ?checked=${this.tagFilter.includes(c.key)}>
+            ${c.label}<span slot="suffix">${c.count}</span></sl-menu-item>`)}
+        </sl-menu>
+      </sl-dropdown>
+      ${this.tagFilter.map(key => html`<sl-tag size="small" pill removable variant="primary"
+        @sl-remove=${() => this.setTagFilter(this.tagFilter.filter(k => k !== key))}>${label.get(key) ?? key}</sl-tag>`)}
+    `
+  }
+
   render() {
-    if (!this.noReset) {
+    // While a store reloads (a note was just added) it reports "pending":
+    // keep the rows already shown rather than flash an empty list.
+    const pending = this.activeNotes.value.status === "pending"
+      || (this.showArchived && this.archivedNotes.value.status === "pending")
+    if (!this.noReset && !(pending && this.noteRows.length > 0)) {
       this.noteRows = []
       this.processNoteRecords(this.activeNotes, false)
       if (this.showArchived)
@@ -333,6 +384,7 @@ export class AllNotes extends LitElement {
           >
             show archived
           </sl-checkbox>
+          ${this.renderTagFilter()}
           <span style="flex: 1;"></span>
           <search-box
             memory="all-notes"
@@ -384,7 +436,7 @@ export class AllNotes extends LitElement {
           </span>
 
         </div>
-        ${(this.noteRows.length > 0) ? this.doSort(this.noteRows).map(n=>this.renderNote(n)) :html`
+        ${(this.shownRows.length > 0) ? this.doSort([...this.shownRows]).map(n=>this.renderNote(n)) :html`
           <div
             class="row"
             style="flex: 1; justify-content: center; align-items: center"
@@ -453,6 +505,14 @@ export class AllNotes extends LitElement {
         display:flex;
         width:20px;
         justify-content:center;
+      }
+      .row-tag {
+        margin-left: 6px;
+        vertical-align: middle;
+      }
+      .tag-menu {
+        max-height: 60vh;
+        overflow-y: auto;
       }
       .archived {
         background-color: lightgray;

@@ -72,6 +72,8 @@ import {
   TextEditorState,
 } from "../grammar";
 import { textOf } from "../text";
+import { tagsOf } from "../tags";
+import "./note-tags.js";
 import { countComments } from "../comments/counts";
 import { NoteMeta } from "../types.js";
 import { notebooksContext, NotebooksStore } from "../store";
@@ -612,6 +614,7 @@ export class RichtextNote extends LitElement {
           ${this.renderCommentsToggle(sessionStore)}
           <slot name="toolbar-action"></slot>
         </div>
+        <note-tags style="padding: 4px 8px; background: white; border-bottom: 1px solid #eee;" .tags=${tagsOf(state)} .slice=${sessionStore}></note-tags>
         <div class="row" style="flex: 1;">
 
           ${this._view === View.Both || this._view === View.Edit ? html`
