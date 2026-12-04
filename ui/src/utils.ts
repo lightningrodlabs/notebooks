@@ -102,17 +102,24 @@ Marked.setOptions
   smartypants: false
 });
 
-Marked.setBlockRule(/\[([x ]*)\](.*)/, function x (execArr) {
+const escapeHtml = (text: string) =>
+  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-  // Don't use arrow function for this callback
-  // if you need Renderer's context, for example to `this.options`.
-  if (execArr) {
-    const checked = execArr[1];
-    const text = execArr[2];
-    return `<input type="checkbox" ${checked === "x" ?"checked":""}>${text}</input>`
-  }
+/**
+ * A task line: `[ ] text` or `[x] text`, which is what is left of a task
+ * list item (`- [x] text`) once the list rule has taken the bullet.
+ *
+ * The rule must be anchored. The lexer runs it against all the text still
+ * to come and drops the match's length from the front of that text, so an
+ * unanchored rule finds a task anywhere further down the note and emits it
+ * in place of the paragraph it was asked about, once per chunk it eats.
+ */
+export const TASK_RULE = /^\[([xX ])\][ \t]+([^\n]*)/;
 
-  return `<input type="checkbox"></input>`
+Marked.setBlockRule(TASK_RULE, (execArr) => {
+  if (!execArr) return `<input type="checkbox" disabled>`;
+  const checked = execArr[1].toLowerCase() === "x";
+  return `<input type="checkbox" disabled${checked ? " checked" : ""}> ${escapeHtml(execArr[2])}`;
 });
 
 export function sortByDescendantTimestamp(
