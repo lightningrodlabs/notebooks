@@ -201,6 +201,9 @@ export class AllNotes extends LitElement {
     this.sortColumn = column
     this.sortDirection = direction
     setPreferences({ sortColumn: SortColumn[column], sortDirection: direction })
+    // The list starts again from its first rows, so show them: a reader far
+    // down the old order would otherwise be left in the middle of the new one.
+    this.updateComplete.then(() => this.renderRoot.querySelector(".notes")?.scrollIntoView({ block: "start" }))
   }
 
   @state()
@@ -224,32 +227,23 @@ export class AllNotes extends LitElement {
     }
   }
 
-  doSort(
-    notes: NoteRow[]
-  ): Array<NoteRow> {
-    switch (this.sortColumn) {
-      case SortColumn.Modified:
-        if (this.sortDirection=== SortDirection.Descending)
-           return notes.sort((a, b) => (b.modified ? b.modified : b.created) - (a.modified ? a.modified : a.created))
-        return notes.sort((b, a) => (b.modified ? b.modified : b.created) - (a.modified ? a.modified : a.created))
-      case SortColumn.Created:
-        if (this.sortDirection=== SortDirection.Descending)
-           return notes.sort((a, b) => b.created - a.created)
-        return notes.sort((a, b) => a.created - b.created)
-      case SortColumn.Title:      
-        if (this.sortDirection=== SortDirection.Descending)
-          return notes.sort((a, b) => b.title.localeCompare(a.title))
-        return notes.sort((a, b) => a.title.localeCompare(b.title))
-      case SortColumn.Author:      
-        if (this.sortDirection=== SortDirection.Descending)
-           return notes.sort((a, b) => b.authorSort - a.authorSort)
-        return notes.sort((a, b) => a.authorSort - b.authorSort)
-      case SortColumn.Style:
-        if (this.sortDirection=== SortDirection.Descending)
-           return notes.sort((a, b) => b.style.localeCompare(a.style))
-        return notes.sort((a, b) => a.style.localeCompare(b.style))
-      }
-    return notes
+  /**
+   * Sort every row by the chosen column. Rows that are equal there (one
+   * author, one style, the same minute) fall back to the most recently
+   * changed first, so the order never depends on how the index holds them.
+   */
+  doSort(notes: NoteRow[]): NoteRow[] {
+    const changed = (n: NoteRow) => n.modified || n.created
+    const byColumn: Record<SortColumn, (a: NoteRow, b: NoteRow) => number> = {
+      [SortColumn.Modified]: (a, b) => changed(a) - changed(b),
+      [SortColumn.Created]: (a, b) => a.created - b.created,
+      [SortColumn.Title]: (a, b) => a.title.localeCompare(b.title),
+      [SortColumn.Author]: (a, b) => a.authorSort - b.authorSort,
+      [SortColumn.Style]: (a, b) => a.style.localeCompare(b.style),
+    }
+    const column = byColumn[this.sortColumn]
+    const sign = this.sortDirection === SortDirection.Descending ? -1 : 1
+    return notes.sort((a, b) => sign * column(a, b) || changed(b) - changed(a) || a.title.localeCompare(b.title))
   }
 
   renderNote(note: NoteRow) {
