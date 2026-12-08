@@ -63,7 +63,7 @@ the new sha into `.happ-sha256`.
 
 ## Suggesting mode
 
-This UI release adds Suggesting mode. It needs no DNA change, because
+Version 0.9.1 adds Suggesting mode. It needs no DNA change, because
 suggestions are stored in each note's document. It ships as a UI-only release
 on the 0.9.0 line.
 
@@ -100,13 +100,19 @@ Limits of Suggesting mode in the rich text editor:
 - `- `, `1. `, `# ` or `> ` typed at the start of a line goes in as text. Once
   accepted, the markdown makes it a list, heading or quote.
 
-Build step: `ui/src/pm-menu.ts` imports `prosemirror-menu`, which is only a
-transitive dependency today. Before the release build, run
-`npm install prosemirror-menu -w ui` and commit the changed `ui/package.json`
-and lockfile.
-
 The note index is rebuilt once after the update, because its stored format
 version changed.
+
+Other changes in 0.9.1:
+
+- Suggested additions show in green and suggested deletions in red.
+- Text that another person has selected shows in a light version of their
+  color, in both editors.
+- Undo and redo in the markdown editor work again in Editing mode.
+- The add-comment button no longer stays after the selection is gone or after
+  the comment is saved.
+- The "Copy rendered view to pocket" button shows only while the rendered view
+  is open.
 
 ## Each release: cut a webhapp
 
