@@ -2,6 +2,7 @@ import { AgentPubKey, encodeHashToBase64 } from '@holochain/client';
 import * as Automerge from '@automerge/automerge';
 import { Comment, markName } from './comments/types';
 import { tagKey } from './tags';
+import { SuggestEdit, plainInsert, suggestDelete, suggestInsert, suggestReplace } from './suggestions/ops';
 
 /** A participant's selection: an Automerge cursor into `body` plus the selection length. */
 export interface AgentSelection {
@@ -55,7 +56,7 @@ export const textEditorGrammar = {
     return {
       insert(from: number, text: string) {
         const safeFrom = Math.max(0, Math.min(from, len()));
-        Automerge.splice(state as any, BODY, safeFrom, 0, text);
+        plainInsert(state, safeFrom, text);
         setCursor(safeFrom + text.length, 0);
       },
       delete(position: number, characterCount: number) {
@@ -63,6 +64,22 @@ export const textEditorGrammar = {
         const safeCount = Math.max(0, Math.min(characterCount, len() - safePosition));
         if (safeCount > 0) Automerge.splice(state as any, BODY, safePosition, safeCount);
         setCursor(safePosition, 0);
+      },
+      /** Suggesting mode. Each moves my cursor to the edit's caretEnd. */
+      suggestInsert(from: number, text: string, id?: string): SuggestEdit {
+        const edit = suggestInsert(state, me, from, text, id);
+        setCursor(edit.caretEnd, 0);
+        return edit;
+      },
+      suggestDelete(from: number, count: number, id?: string): SuggestEdit {
+        const edit = suggestDelete(state, me, from, count, id);
+        setCursor(edit.caretEnd, 0);
+        return edit;
+      },
+      suggestReplace(from: number, count: number, text: string): SuggestEdit {
+        const edit = suggestReplace(state, me, from, count, text);
+        setCursor(edit.caretEnd, 0);
+        return edit;
       },
       changeSelection(from: number, characterCount: number) {
         const safeFrom = Math.max(0, Math.min(from, len()));

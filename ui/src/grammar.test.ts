@@ -97,6 +97,39 @@ describe('my cursor after typing at the end of the text', () => {
   });
 });
 
+describe('suggestion operations in the grammar', () => {
+  it('suggestInsert records me as author and moves my cursor past the text', () => {
+    let d = fresh('ab');
+    let id: string | null = null;
+    d = apply(d, g => { id = g.suggestInsert(1, 'XY').id; });
+    expect(d.state.body).toBe('aXYb');
+    expect(d.state.comments![id!]).toMatchObject({ author: meB64, kind: 'suggestion' });
+    expect(cursorToPosition(d.state, d.eph[meB64].cursor)).toBe(3);
+  });
+
+  it('suggestDelete moves my cursor to the end of the struck text', () => {
+    let d = fresh('abcd');
+    d = apply(d, g => g.suggestDelete(1, 2));
+    expect(d.state.body).toBe('abcd');
+    expect(cursorToPosition(d.state, d.eph[meB64].cursor)).toBe(3);
+  });
+
+  it('suggestReplace moves my cursor past the new text', () => {
+    let d = fresh('abcd');
+    d = apply(d, g => g.suggestReplace(1, 2, 'X'));
+    expect(d.state.body).toBe('abcXd');
+    expect(cursorToPosition(d.state, d.eph[meB64].cursor)).toBe(4);
+  });
+
+  it('insert inside a del range is not struck', () => {
+    let d = fresh('abcd');
+    d = apply(d, g => g.suggestDelete(0, 4));
+    d = apply(d, g => g.insert(2, 'X'));
+    const dels = Automerge.marks(d.state, ['body']).filter(m => m.value === 'del');
+    expect(dels.map(m => [m.start, m.end])).toEqual([[0, 2], [3, 5]]);
+  });
+});
+
 describe('tags in the grammar', () => {
   it('adds without case repeats and removes in any case', async () => {
     const Automerge = await import('@automerge/automerge');
