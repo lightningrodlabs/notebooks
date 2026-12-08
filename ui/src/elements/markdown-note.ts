@@ -387,7 +387,7 @@ export class MarkdownNote extends LitElement {
               </div>
 
               <div class="commit-content">
-                ${unsafeHTML(Marked.parse(textOf(state)))}
+                ${unsafeHTML(Marked.parse(textOf(state, 'original')))}
               </div>
             </sl-card>
           </div>
@@ -590,7 +590,7 @@ export class MarkdownNote extends LitElement {
   private paintPreview(sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState>) {
     const preview = this.shadowRoot?.querySelector(".markd.preview") as HTMLElement | null;
     const doc = get(sessionStore.docState);
-    paintRendered(this, preview, textOf(doc), doc ? commentsView(doc, false) : []);
+    paintRendered(this, preview, textOf(doc, 'original'), doc ? commentsView(doc, false) : []);
   }
 
 
@@ -717,7 +717,7 @@ export class MarkdownNote extends LitElement {
             collapsible
             .minPanelWidth=${360}
             .placeholder=${msg("Search this note")}
-            .sources=${[{ id: "note", title: "", text: textOf(state) }]}
+            .sources=${[{ id: "note", title: "", text: textOf(state, 'original') }]}
             .bounds=${() => this.getBoundingClientRect()}
             @search-pick=${(e: CustomEvent<SearchPick>) => {
               if (this._view === View.View) this.updateView(View.Both);
@@ -766,7 +766,7 @@ export class MarkdownNote extends LitElement {
                     this.updateEditorHistoryState(event);
                   }}
                 ></syn-md-editor>
-                ` : html`<pre class="opening-source">${textOf(state)}</pre>`}
+                ` : html`<pre class="opening-source">${textOf(state, 'original')}</pre>`}
               </div>
             </div>
           </div>
@@ -792,7 +792,7 @@ export class MarkdownNote extends LitElement {
                 <div style="margin: 8px">
                   <sl-card style="width: 100%">
                   <div class="markd preview">
-                    ${unsafeHTML(Marked.parse(textOf(state)))}
+                    ${unsafeHTML(Marked.parse(textOf(state, 'original')))}
                   </div>
                   </sl-card>
                 </div>

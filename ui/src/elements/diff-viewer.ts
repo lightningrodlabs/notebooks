@@ -390,10 +390,10 @@ export class DiffViewer extends LitElement {
       const selectedState = (await this.documentStore.resolveCommitState(
         selectedCommit as EntryRecord<Commit>
       )) as TextEditorState;
-      const selectedText = textOf(selectedState);
+      const selectedText = textOf(selectedState, 'original');
 
       // Use the provided current state or empty string as fallback
-      const currentText = textOf(this.currentState);
+      const currentText = textOf(this.currentState, 'original');
 
       // Store the texts and compute diff
       this._originalText = selectedText;

@@ -23,16 +23,19 @@ import { tagsOf } from "./tags";
  */
 export interface NoteDerived {
   text: string;
+  /** The title source line, from the text without pending suggestions. */
+  title: string;
   tags: string[];
   comments: Comment[];
 }
 
-export const DERIVE_VERSION = 1;
+export const DERIVE_VERSION = 2;
 
 /** The one place a note's state is turned into indexed fields. */
 export function deriveNote(state: { body?: string; tags?: unknown; comments?: Record<string, Comment> } | undefined): NoteDerived {
   return {
     text: textOf(state),
+    title: displayTitleOf(textOf(state, 'original'), ''),
     tags: tagsOf(state),
     comments: Object.values(state?.comments ?? {}),
   };
@@ -66,7 +69,7 @@ export interface NoteEntry {
 
 export const derivedKey = (tip: string | null) => `${DERIVE_VERSION}:${tip ?? "initial"}`;
 export const isStale = (e: NoteEntry) => e.derivedFrom !== derivedKey(e.tip);
-export const entryDisplayTitle = (e: NoteEntry) => displayTitleOf(e.derived?.text ?? "", e.doc?.title ?? "");
+export const entryDisplayTitle = (e: NoteEntry) => e.derived?.title || e.doc?.title || "";
 
 /** One tip link of a workspace. */
 export interface RawTip {

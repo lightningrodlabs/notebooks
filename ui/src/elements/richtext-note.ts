@@ -359,7 +359,7 @@ export class RichtextNote extends LitElement {
               </div>
 
               <div class="commit-content" style="white-space: pre-wrap; word-wrap: break-word;">
-                ${textOf(state)}
+                ${textOf(state, 'original')}
               </div>
             </sl-card>
           </div>
@@ -593,7 +593,7 @@ export class RichtextNote extends LitElement {
             collapsible
             .minPanelWidth=${360}
             .placeholder=${msg("Search this note")}
-            .sources=${[{ id: "note", title: "", text: textOf(state) }]}
+            .sources=${[{ id: "note", title: "", text: textOf(state, 'original') }]}
             .bounds=${() => this.getBoundingClientRect()}
             @search-pick=${(e: CustomEvent<SearchPick>) => {
               if (this._view === View.View) this._view = View.Both;
@@ -641,7 +641,7 @@ export class RichtextNote extends LitElement {
                   .showComments=${this._showComments}
                   @show-comments=${() => { this._showComments = true; }}
                 ></syn-pm-editor>
-                ` : html`<div class="markd opening-rich">${unsafeHTML(Marked.parse(stripFrontMatter(textOf(state))))}</div>`}
+                ` : html`<div class="markd opening-rich">${unsafeHTML(Marked.parse(stripFrontMatter(textOf(state, 'original'))))}</div>`}
 
               </div>
             </div>

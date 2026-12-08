@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import * as Automerge from '@automerge/automerge';
 import {
   DERIVE_VERSION,
   NoteEntry,
@@ -7,10 +8,12 @@ import {
   NoteIndexStorage,
   RawHead,
   derivedKey,
+  deriveNote,
   entryDisplayTitle,
   headOf,
   mergeHeads,
 } from './note-index';
+import { suggestMarkName } from './suggestions/types';
 
 /** A conductor stand-in: notes with a tip and the state at each tip. */
 class FakeBackend implements NoteIndexBackend {
@@ -108,7 +111,7 @@ describe('NoteIndex', () => {
 
     const a = index.get('a')!;
     expect(a.doc?.title).toBe('T-a');
-    expect(a.derived).toEqual({ text: '# Alpha\nbody', tags: ['x'], comments: [{ id: 'c1', text: 'hi', replies: [] }] });
+    expect(a.derived).toEqual({ text: '# Alpha\nbody', title: 'Alpha', tags: ['x'], comments: [{ id: 'c1', text: 'hi', replies: [] }] });
     expect(entryDisplayTitle(a)).toBe('Alpha');
     expect(entryDisplayTitle(index.get('b')!)).toBe('T-b');
     expect(index.all()).toHaveLength(3);
@@ -301,5 +304,19 @@ describe('live notes', () => {
 
     index.clearLive('a');
     expect(index.get('a')!.derived!.text).toBe('committed');
+  });
+});
+
+describe('deriveNote with a pending suggestion', () => {
+  it('keeps the raw text for search and titles from the original text', () => {
+    const doc = Automerge.change(Automerge.from<any>({ body: '# Old New\ntext', comments: {} }), (s: any) => {
+      s.comments.s1 = { id: 's1', author: 'a', created: 1, text: '', quote: '', resolved: false, replies: [], kind: 'suggestion' };
+      Automerge.mark(s, ['body'], { start: 5, end: 9, expand: 'none' }, suggestMarkName('s1'), 'ins');
+    });
+    const derived = deriveNote(doc);
+    expect(derived.text).toBe('# Old New\ntext');
+    expect(derived.title).toBe('Old');
+    const entry: NoteEntry = { hash: 'a', archived: false, tip: null, doc: { title: 'T', editorType: 'markdown', author: 'me', created: 1 }, derived };
+    expect(entryDisplayTitle(entry)).toBe('Old');
   });
 });

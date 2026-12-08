@@ -114,7 +114,7 @@ export class RenderedNote extends LitElement {
       if (this._paintedDoc) freeDocLater(this._paintedDoc);
       this._paintedDoc = doc;
     }
-    paintRendered(this, container, textOf(doc), doc ? commentsView(doc, false) : []);
+    paintRendered(this, container, textOf(doc, 'original'), doc ? commentsView(doc, false) : []);
   }
 
   disconnectedCallback() {
@@ -160,7 +160,7 @@ export class RenderedNote extends LitElement {
             <div class="flex-scrollable-container">
               <div class="flex-scrollable-y">
                 <div class="markd">
-                  ${unsafeHTML(Marked.parse(textOf(state)))}
+                  ${unsafeHTML(Marked.parse(textOf(state, 'original')))}
                 </div>
               </div>
             </div>
