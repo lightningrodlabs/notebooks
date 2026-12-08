@@ -308,7 +308,7 @@ export class CommentMargin extends LitElement {
               label=${c.resolved ? msg('Reopen') : msg('Resolve')}
               title=${c.resolved ? msg('Reopen comment') : msg('Resolve comment')}
               @click=${(e: Event) => { e.stopPropagation(); this.emit('comment-resolve', { id: c.id, resolved: !c.resolved }); }}></sl-icon-button>`}
-        ${mine
+        ${mine && (!isSug || c.resolved)
           ? html`<sl-icon-button .src=${wrapPathInSvg(mdiDelete)} label=${msg('Delete comment')} title=${msg('Delete comment')}
               @click=${(e: Event) => { e.stopPropagation(); this.emit('comment-delete', { id: c.id }); }}></sl-icon-button>`
           : nothing}

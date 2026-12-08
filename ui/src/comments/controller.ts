@@ -244,6 +244,9 @@ export class CommentsController implements ReactiveController {
       this.recompute();
       return;
     }
+    // A pending suggestion is closed with Accept, Reject or Dismiss; deleting it would resolve it silently.
+    const rec = this.doc?.comments?.[id];
+    if (rec?.kind === 'suggestion' && !rec.resolved) return;
     this.change(g => g.deleteComment(id));
     if (this.activeId === id) this.activeId = null;
   }

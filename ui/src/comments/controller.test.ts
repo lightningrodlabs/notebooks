@@ -74,6 +74,16 @@ describe('a suggestion', () => {
     expect(t.doc().body).toBe('hello  world');
   });
 
+  it('cannot be deleted while pending, but can once closed', () => {
+    const { t, id } = withSuggestion();
+    t.c.remove(id);
+    expect(t.doc().comments![id]).toBeDefined();
+    expect(t.c.suggestionRanges).toHaveLength(1);
+    t.c.rejectSuggestion(id);
+    t.c.remove(id);
+    expect(t.doc().comments![id]).toBeUndefined();
+  });
+
   it('is dismissed once its text is gone', () => {
     const { t, id } = withSuggestion();
     t.edit(s => Automerge.splice(s, ['body'], 6, 5, ''));
