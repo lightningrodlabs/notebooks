@@ -150,7 +150,10 @@ export function suggestReplace(state: TextEditorState, me: string, from: number,
   const id = ownTouching(suggestionRanges(state), me, start, to) ?? crypto.randomUUID();
   const touched = new Set<string>();
   const del = deleteCore(state, me, start, to - start, id, touched);
-  const ins = suggestInsert(state, me, del.caretEnd, text, id);
+  // Nothing newly struck and the caret inside a `del`: the new text gets its own id, as any insert there does.
+  const inDel = del.id === null
+    && suggestionRanges(state).some(r => r.kind === 'del' && strictlyInside(r, del.caretEnd));
+  const ins = suggestInsert(state, me, del.caretEnd, text, inDel ? undefined : id);
   dropEmpty(state, touched);
   return {
     id: del.id ?? ins.id,

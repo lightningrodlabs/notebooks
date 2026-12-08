@@ -229,6 +229,20 @@ describe('suggestReplace', () => {
     expect(records(d)).toEqual([e.id]);
   });
 
+  it('replace inside own struck text gives the new text a new id', () => {
+    let [d, del] = run(fresh('abcde'), s => suggestDelete(s, A, 1, 3));
+    let e: SuggestEdit;
+    [d, e] = run(d, s => suggestReplace(s, A, 2, 1, 'X'));
+    expect(d.body).toBe('abcXde');
+    expect(e.id).not.toBe(del.id);
+    expect(marksOf(d)).toEqual([
+      { id: del.id, kind: 'del', start: 1, end: 3 },
+      { id: e.id, kind: 'ins', start: 3, end: 4 },
+      { id: del.id, kind: 'del', start: 4, end: 5 },
+    ]);
+    expect(records(d).sort()).toEqual([del.id, e.id].sort());
+  });
+
   it('replace of own pending ins keeps its record', () => {
     let [d, ins] = run(fresh('ab'), s => suggestInsert(s, A, 1, 'XY'));
     let e: SuggestEdit;
