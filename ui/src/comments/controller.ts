@@ -9,6 +9,7 @@ import { commentsView, CommentView, visibleRanges } from './model';
 import { cursorToPosition } from '../utils';
 import { CommentFilter } from './filters';
 import { toCriticMarkup } from './criticmarkup';
+import { suggestionRanges } from '../suggestions/ranges';
 import { CommentCounts, countComments } from './counts';
 
 export interface MarginCard extends CommentView {
@@ -261,7 +262,7 @@ export class CommentsController implements ReactiveController {
 
   criticMarkup(names: Map<string, string> = new Map()): string {
     if (!this.doc) return '';
-    return toCriticMarkup(textOf(this.doc), Object.values(this.doc.comments ?? {}), this.ranges, names);
+    return toCriticMarkup(textOf(this.doc), Object.values(this.doc.comments ?? {}), this.ranges, suggestionRanges(this.doc), names);
   }
 
   /** Copy the markdown with comments; `nameOf` turns an author key into a display name. */

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { toCriticMarkup } from './criticmarkup';
 import { Comment } from './types';
+import { SuggestionRange } from '../suggestions/ranges';
 
 const c = (id: string, text: string, resolved = false): Comment =>
   ({ id, author: 'uhCAk' + id, created: 0, text, quote: 'q', resolved, replies: [] });
@@ -27,7 +28,29 @@ describe('toCriticMarkup', () => {
 describe('toCriticMarkup with display names', () => {
   it('uses the given name for an author and falls back to the key', () => {
     const names = new Map([['uhCAka', 'Ann']]);
-    const out = toCriticMarkup('ab', [c('a', 'A'), c('b', 'B')], [{ id: 'a', start: 0, end: 1 }, { id: 'b', start: 1, end: 2 }], names);
+    const out = toCriticMarkup('ab', [c('a', 'A'), c('b', 'B')], [{ id: 'a', start: 0, end: 1 }, { id: 'b', start: 1, end: 2 }], [], names);
     expect(out).toBe('{==a==}{>>@Ann: A<<}{==b==}{>>@uhCAkb: B<<}');
+  });
+});
+
+const sg = (id: string, kind: 'ins' | 'del', start: number, end: number): SuggestionRange =>
+  ({ id, kind, start, end, author: 'uhCAk' + id });
+const sRec = (id: string): Comment => ({ ...c(id, ''), kind: 'suggestion' });
+
+describe('toCriticMarkup with suggestions', () => {
+  it('writes a replacement as a substitution', () => {
+    expect(toCriticMarkup('abcXd', [sRec('s')], [], [sg('s', 'del', 1, 3), sg('s', 'ins', 3, 4)])).toBe('a{~~bc~>X~~}d');
+  });
+  it('writes a lone insert and a lone delete', () => {
+    expect(toCriticMarkup('abXc', [sRec('s')], [], [sg('s', 'ins', 2, 3)])).toBe('ab{++X++}c');
+    expect(toCriticMarkup('abcd', [sRec('s')], [], [sg('s', 'del', 1, 3)])).toBe('a{--bc--}d');
+  });
+  it('does not list suggestion records as detached comments', () => {
+    expect(toCriticMarkup('ab', [sRec('s')], [], [])).toBe('ab');
+  });
+  it('keeps a comment that overlaps a suggestion, inside it', () => {
+    const out = toCriticMarkup('abcXd', [c('a', 'A'), sRec('s')], [{ id: 'a', start: 0, end: 2 }],
+      [sg('s', 'del', 1, 3), sg('s', 'ins', 3, 4)]);
+    expect(out).toBe('{==a==}{>>@uhCAka: A<<}{~~{==b==}{>>@uhCAka: A<<}c~>X~~}d');
   });
 });

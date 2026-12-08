@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs';
 import { deserializeExport, serializeExport, noteTextFromExport } from './export';
 import { initialStateWithComments } from './comments/export';
 import { commentRanges } from './comments/ranges';
+import { markdownFileText } from './export';
+import * as Automerge from '@automerge/automerge';
+import { suggestMarkName } from './suggestions/types';
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
 
@@ -65,5 +68,16 @@ describe('first tags from two people', () => {
     const a = Automerge.change(Automerge.clone(start), (s) => { s.tags!.push('from-a'); });
     const b = Automerge.change(Automerge.clone(start), (s) => { s.tags!.push('from-b'); });
     expect([...Automerge.merge(a, b).tags!].sort()).toEqual(['from-a', 'from-b']);
+  });
+});
+
+describe('markdownFileText', () => {
+  it('leaves out pending suggested inserts', () => {
+    const doc = Automerge.change(Automerge.from<any>({ body: 'abcXd', comments: {} }), s => {
+      s.comments.s = { id: 's', kind: 'suggestion', author: 'me', created: 1, text: '', quote: 'bc', resolved: false, replies: [] };
+      Automerge.mark(s, ['body'], { start: 1, end: 3, expand: 'none' }, suggestMarkName('s'), 'del');
+      Automerge.mark(s, ['body'], { start: 3, end: 4, expand: 'none' }, suggestMarkName('s'), 'ins');
+    });
+    expect(markdownFileText(doc)).toBe('abcd');
   });
 });
