@@ -341,7 +341,9 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
 
   onUndoShortcut() {
     if (this.suggesting) {
-      if (this._suggestHistory.undo(this.suggestHistoryChange)) this.emitHistoryState();
+      // Even when no step acted: dead steps were dropped, so the buttons may change.
+      this._suggestHistory.undo(this.suggestHistoryChange);
+      this.emitHistoryState();
       return;
     }
     if (this._localChangeCurrentIndex < 0) return;
@@ -366,7 +368,9 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
 
   onRedoShortcut() {
     if (this.suggesting) {
-      if (this._suggestHistory.redo(this.suggestHistoryChange)) this.emitHistoryState();
+      // Even when no step acted: dead steps were dropped, so the buttons may change.
+      this._suggestHistory.redo(this.suggestHistoryChange);
+      this.emitHistoryState();
       return;
     }
     if (this._localChangeCurrentIndex >= this._localChanges.length - 1) return;

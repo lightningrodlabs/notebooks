@@ -59,6 +59,12 @@ function spliceIn(state: TextEditorState, from: number, text: string, ranges: Su
 /** An Editing-mode insert. */
 export function plainInsert(state: TextEditorState, from: number, text: string): void {
   const at = clamp(from, body(state).length);
+  // Without a pending suggestion no mark counts: skip reading every mark on each keystroke.
+  const pending = Object.values(state.comments ?? {}).some(c => c.kind === 'suggestion' && !c.resolved);
+  if (!pending) {
+    Automerge.splice(state as any, BODY, at, 0, text);
+    return;
+  }
   spliceIn(state, at, text, suggestionRanges(state));
 }
 

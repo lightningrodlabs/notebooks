@@ -126,15 +126,27 @@ describe('SuggestHistory', () => {
     expect(records(s.doc)).toEqual([]);
   });
 
-  it('undo after another person accepted does nothing', () => {
+  it('undo after another person accepted does nothing, and says so', () => {
     const s = session('abcd');
     const e = s.edit(st => suggestReplace(st, A, 1, 2, 'X'));
     s.remote(st => acceptSuggestion(st, e.id!));
     expect(s.doc.body).toBe('aXd');
-    expect(() => s.undo()).not.toThrow();
+    expect(s.undo()).toBe(false);
     expect(s.doc.body).toBe('aXd');
-    expect(() => s.redo()).not.toThrow();
+    expect(s.redo()).toBe(false);
     expect(s.doc.body).toBe('aXd');
+  });
+
+  it('undo skips a step another person accepted and undoes the one before it', () => {
+    const s = session('abcd');
+    s.edit(st => suggestDelete(st, A, 0, 1));
+    const e = s.edit(st => suggestReplace(st, A, 2, 1, 'X'));
+    s.remote(st => acceptSuggestion(st, e.id!));
+    expect(s.doc.body).toBe('abXd');
+    expect(s.undo()).toBe(true);
+    expect(s.doc.body).toBe('abXd');
+    expect(marksOf(s.doc)).toEqual([]);
+    expect(s.history.canUndo).toBe(false);
   });
 
   it('undo after another person edited earlier text hits the right place', () => {

@@ -171,7 +171,7 @@ function reapply(state: TextEditorState, me: string, step: Step): Step {
  * suggestion marks, not text: undoing a suggested delete unmarks the text
  * rather than inserting it again. Positions are Automerge cursors, so edits
  * by other people in between do not shift them. A step whose suggestion was
- * accepted or rejected, or whose text changed, does nothing.
+ * accepted or rejected, or whose text changed, does nothing and is skipped.
  */
 export class SuggestHistory {
   private done: Step[] = [];
@@ -185,7 +185,12 @@ export class SuggestHistory {
     this.undone = [];
   }
 
-  /** Each takes a function that runs one slice.change. Returns false when there is nothing to do. */
+  /**
+   * Each takes a function that runs one slice.change per step tried. A step
+   * that does nothing (its suggestion was closed by someone else) is dropped
+   * and the next one is tried, so the keypress is not lost. Returns false
+   * when no step did anything.
+   */
   undo(change: Change): boolean {
     return this.move(change, this.done, this.undone, revert);
   }
@@ -212,11 +217,15 @@ export class SuggestHistory {
     change: Change, from: Step[], to: Step[],
     apply: (state: TextEditorState, me: string, step: Step) => Step,
   ): boolean {
-    const step = from.pop();
-    if (!step) return false;
-    let next: Step | undefined;
-    change((state, me) => { next = apply(state, me, step); });
-    if (next && !isEmpty(next)) to.push(next);
-    return true;
+    for (let step = from.pop(); step; step = from.pop()) {
+      const current = step;
+      let next: Step | undefined;
+      change((state, me) => { next = apply(state, me, current); });
+      if (next && !isEmpty(next)) {
+        to.push(next);
+        return true;
+      }
+    }
+    return false;
   }
 }

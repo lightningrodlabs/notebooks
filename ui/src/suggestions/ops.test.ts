@@ -128,6 +128,19 @@ describe('plainInsert', () => {
     [d] = run(d, s => plainInsert(s, 2, 'Z'));
     expect(marksOf(d)).toEqual([{ id: ins.id, kind: 'ins', start: 1, end: 4 }]);
   });
+
+  it('is a plain splice when no suggestion is pending', () => {
+    let [d] = run(fresh('abcd'), s => plainInsert(s, 2, 'X'));
+    expect(d.body).toBe('abXcd');
+    expect(marksOf(d)).toEqual([]);
+    // A closed suggestion counts for nothing: same result.
+    let [e, del] = run(fresh('abcd'), s => suggestDelete(s, A, 0, 4));
+    [e] = run(e, s => rejectSuggestion(s, del.id!));
+    [e] = run(e, s => plainInsert(s, 2, 'X'));
+    expect(e.body).toBe('abXcd');
+    expect(marksOf(e)).toEqual([]);
+    expect(e.comments![del.id!].resolved).toBe(true);
+  });
 });
 
 describe('suggestDelete', () => {
@@ -410,6 +423,30 @@ describe('accept, reject, dismiss', () => {
       expect(m.body).toBe('aXYb');
       expect(suggestionRanges(m)).toEqual([]);
       expect(m.comments![e.id!]).toMatchObject({ resolved: true, outcome: 'accepted', closed: { ins: 'X' } });
+    });
+
+    it('reject while the author extends the ins: late text stays, plain', () => {
+      const [d0, e] = run(fresh('ab'), s => suggestInsert(s, A, 1, 'X'));
+      const [a0, b0] = fork(d0);
+      const [a] = run(a0, s => rejectSuggestion(s, e.id!));
+      const [b, late] = run(b0, s => suggestInsert(s, A, 2, 'Y'));
+      expect(late.id).toBe(e.id);
+      const m = merge(a, b);
+      expect(m.body).toBe('aYb');
+      expect(suggestionRanges(m)).toEqual([]);
+      expect(m.comments![e.id!]).toMatchObject({ resolved: true, outcome: 'rejected' });
+    });
+
+    it('accept while the author extends the del: late struck text stays, plain', () => {
+      const [d0, e] = run(fresh('abcd'), s => suggestDelete(s, A, 1, 2));
+      const [a0, b0] = fork(d0);
+      const [a] = run(a0, s => acceptSuggestion(s, e.id!));
+      const [b, late] = run(b0, s => suggestDelete(s, A, 3, 1));
+      expect(late.id).toBe(e.id);
+      const m = merge(a, b);
+      expect(m.body).toBe('ad');
+      expect(suggestionRanges(m)).toEqual([]);
+      expect(m.comments![e.id!]).toMatchObject({ resolved: true, outcome: 'accepted', closed: { del: 'bc' } });
     });
   });
 });
