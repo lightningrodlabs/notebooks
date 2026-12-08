@@ -66,7 +66,7 @@ export class CommentMargin extends LitElement {
   showResolved = false;
 
   @property({ type: Object })
-  counts: CommentCounts = { open: 0, resolved: 0 };
+  counts: CommentCounts = { open: 0, resolved: 0, suggestions: 0 };
 
   /** Everyone who can be mentioned or assigned. */
   @property({ type: Array })

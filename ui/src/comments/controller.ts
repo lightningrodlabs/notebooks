@@ -81,7 +81,7 @@ export class CommentsController implements ReactiveController {
   total = 0;
 
   /** Open and resolved counts, for the header. */
-  counts: CommentCounts = { open: 0, resolved: 0 };
+  counts: CommentCounts = { open: 0, resolved: 0, suggestions: 0 };
 
   /** Width of the margin column in px; dragged with the divider, remembered per browser. */
   marginWidth = storedWidth();
