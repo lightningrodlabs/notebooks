@@ -6,6 +6,7 @@ import { TextEditorEphemeralState, TextEditorState, textEditorGrammar } from '..
 import { textOf } from '../text';
 import { CommentRange, Segment, segments } from './ranges';
 import { commentsView, CommentView, visibleRanges } from './model';
+import { cursorToPosition } from '../utils';
 import { CommentFilter } from './filters';
 import { toCriticMarkup } from './criticmarkup';
 import { CommentCounts, countComments } from './counts';
@@ -13,6 +14,21 @@ import { CommentCounts, countComments } from './counts';
 export interface MarginCard extends CommentView {
   /** px from the top of the editor row, or null for a comment whose text was deleted. */
   anchorTop: number | null;
+  /** A new comment only this agent sees until it is saved. */
+  pending?: boolean;
+}
+
+/**
+ * A comment being written: kept out of the shared doc until it is saved. The
+ * range is held as cursors so it follows other people's edits: `start` on the
+ * first selected character, `end` on the character after the selection.
+ */
+interface PendingComment {
+  id: string;
+  start: Automerge.Cursor;
+  end: Automerge.Cursor;
+  quote: string;
+  created: number;
 }
 
 /** What an editor element provides so the controller can paint and anchor comments. */
@@ -72,6 +88,8 @@ export class CommentsController implements ReactiveController {
 
   private doc: Automerge.Doc<TextEditorState> | undefined;
 
+  private pending: PendingComment | null = null;
+
   private unsubscribe: (() => void) | undefined;
 
   constructor(private host: CommentsHost) {
@@ -83,12 +101,14 @@ export class CommentsController implements ReactiveController {
   }
 
   hostDisconnected() {
+    this.pending = null;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
   }
 
   /** (Re)subscribe to the host's current slice; call again when the host's `slice` property changes. */
   bind() {
+    this.pending = null;
     this.unsubscribe?.();
     this.unsubscribe = this.host.slice.docState.subscribe(doc => {
       this.doc = doc;
@@ -106,9 +126,21 @@ export class CommentsController implements ReactiveController {
     const filter = { filter: this.filter, me: this.myPubKeyB64 };
     this.view = commentsView(this.doc, this.showResolved, filter);
     this.ranges = visibleRanges(this.doc, this.showResolved, filter);
+    // Saved: the doc now has it.
+    if (this.pending && this.doc.comments?.[this.pending.id]) this.pending = null;
+    if (this.pending) {
+      const range = this.pendingRange();
+      const p = this.pending;
+      const card: CommentView = {
+        id: p.id, author: this.myPubKeyB64, created: p.created, text: '', quote: p.quote, resolved: false, replies: [], range,
+      };
+      const at = range ? this.view.findIndex(v => !v.range || v.range.start > range.start) : -1;
+      this.view.splice(at === -1 ? this.view.length : at, 0, card);
+      if (range) this.ranges = [...this.ranges, range].sort((a, b) => a.start - b.start || a.end - b.end);
+    }
     this.segs = segments(this.ranges);
     this.counts = countComments(this.doc.comments);
-    this.total = this.counts.open + this.counts.resolved;
+    this.total = this.counts.open + this.counts.resolved + (this.pending ? 1 : 0);
     this.host.paint(this.segs, this.activeId);
     this.host.requestUpdate();
   }
@@ -130,14 +162,38 @@ export class CommentsController implements ReactiveController {
     this.recompute();
   }
 
-  /** Creates an empty comment over the editor's selection and makes it active. */
+  /**
+   * Starts a comment over the editor's selection and makes it active. It stays
+   * local (see `PendingComment`) until `setText` saves it; starting another
+   * drops an unsaved one.
+   */
   createFromSelection(): string | null {
     const sel = this.host.commentSelection();
-    if (!sel || sel.from === sel.to) return null;
+    const doc = this.doc;
+    if (!sel || sel.from === sel.to || !doc || typeof doc.body !== 'string') return null;
+    const from = Math.max(0, Math.min(sel.from, doc.body.length));
+    const to = Math.max(from, Math.min(sel.to, doc.body.length));
+    if (from === to) return null;
     const id = crypto.randomUUID();
-    this.change(g => g.addComment({ id, from: sel.from, to: sel.to }));
+    this.pending = {
+      id,
+      start: Automerge.getCursor(doc, ['body'], from),
+      end: Automerge.getCursor(doc, ['body'], to),
+      quote: doc.body.slice(from, to),
+      created: Date.now(),
+    };
     this.activeId = id;
+    this.recompute();
     return id;
+  }
+
+  /** Where the unsaved comment's text is now, or null when all of it was deleted. */
+  private pendingRange(): CommentRange | null {
+    if (!this.pending || !this.doc) return null;
+    const start = cursorToPosition(this.doc, this.pending.start);
+    const end = cursorToPosition(this.doc, this.pending.end);
+    if (start === undefined || end === undefined || start >= end) return null;
+    return { id: this.pending.id, start, end };
   }
 
   setFilter(filter: CommentFilter) {
@@ -150,11 +206,29 @@ export class CommentsController implements ReactiveController {
     this.change(g => g.setAssignee(id, agent));
   }
 
+  /** Saves a comment's text; for the unsaved comment, adds it to the doc over its current range. */
   setText(id: string, text: string, mentions?: string[]) {
+    if (this.pending?.id === id) {
+      const range = this.pendingRange();
+      if (!range) return; // its text was deleted: the margin says so and keeps the draft
+      if (this.doc?.comments?.[id]) return; // already saved
+      // `pending` is dropped by recompute once the doc has the comment.
+      this.change(g => {
+        g.addComment({ id, from: range.start, to: range.end, text });
+        if (mentions) g.setCommentText(id, text, mentions);
+      });
+      return;
+    }
     this.change(g => g.setCommentText(id, text, mentions));
   }
 
   remove(id: string) {
+    if (this.pending?.id === id) {
+      this.pending = null;
+      if (this.activeId === id) this.activeId = null;
+      this.recompute();
+      return;
+    }
     this.change(g => g.deleteComment(id));
     if (this.activeId === id) this.activeId = null;
   }
@@ -234,7 +308,11 @@ export class CommentsController implements ReactiveController {
 
   /** The margin's cards, anchored through the host's geometry. Call after the host has rendered. */
   cards(): MarginCard[] {
-    return this.view.map(c => ({ ...c, anchorTop: c.range ? this.host.anchorTop(c.range.start) : null }));
+    return this.view.map(c => ({
+      ...c,
+      anchorTop: c.range ? this.host.anchorTop(c.range.start) : null,
+      ...(c.id === this.pending?.id ? { pending: true } : {}),
+    }));
   }
 
   private change(fn: (g: Ops) => void) {

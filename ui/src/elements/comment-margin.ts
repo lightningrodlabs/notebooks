@@ -28,12 +28,22 @@ import { MarginCard } from '../comments/controller';
 import { Reply } from '../comments/types';
 
 const GAP = 12;
+
+interface Draft {
+  text: string;
+  mentions: string[];
+}
 const FALLBACK_HEIGHT = 80;
 
 /**
  * <comment-margin>: the column of comment cards beside an editor. Cards sit
  * at their anchor when they can and are pushed apart by `fitCards` when they
  * collide; comments whose text was deleted stack at the bottom.
+ *
+ * Your own comment and reply text is edited locally and sent only on Save (or
+ * Enter), not on each keystroke. A new comment (`pending`) is not in the doc
+ * at all until saved; it shows Save in place of the reply box, and cannot be
+ * saved once its text is deleted.
  *
  * Events (all `bubbles`, `composed`): comment-activate {id}, comment-change
  * {id, text, mentions}, comment-delete {id}, comment-resolve {id, resolved},
@@ -65,6 +75,10 @@ export class CommentMargin extends LitElement {
   @property()
   filter: CommentFilter = 'all';
 
+  /** Unsaved edits to my comments and replies, by comment id or `commentId/replyId`. */
+  @state()
+  private drafts = new Map<string, Draft>();
+
   /** Mentions typed so far in each card's reply box, by comment id. */
   private replyMentions = new Map<string, string[]>();
 
@@ -83,6 +97,57 @@ export class CommentMargin extends LitElement {
   focusCard(id: string) {
     this.pendingFocus = id;
     this.requestUpdate();
+  }
+
+  willUpdate(changed: Map<string, unknown>) {
+    if (!changed.has('cards')) return;
+    // A draft whose text is now the saved text was saved: drop it.
+    for (const c of this.cards) {
+      if (this.drafts.get(c.id)?.text === c.text) this.drafts.delete(c.id);
+      for (const r of c.replies) {
+        const key = `${c.id}/${r.id}`;
+        if (this.drafts.get(key)?.text === r.text) this.drafts.delete(key);
+      }
+    }
+  }
+
+  private setDraft(key: string, draft: Draft) {
+    this.drafts.set(key, draft);
+    this.requestUpdate();
+  }
+
+  private dropDraft(key: string) {
+    this.drafts.delete(key);
+    this.requestUpdate();
+  }
+
+  private isDirty(key: string, saved: string): boolean {
+    const d = this.drafts.get(key);
+    return !!d && d.text !== saved;
+  }
+
+  private saveComment(c: MarginCard) {
+    const d = this.drafts.get(c.id);
+    if (!d || !d.text.trim() || d.text === c.text) return;
+    this.emit('comment-change', { id: c.id, text: d.text, mentions: d.mentions });
+  }
+
+  private saveReply(cardId: string, r: Reply) {
+    const key = `${cardId}/${r.id}`;
+    const d = this.drafts.get(key);
+    if (!d || !d.text.trim() || d.text === r.text) return;
+    this.emit('reply-change', { id: cardId, replyId: r.id, text: d.text, mentions: d.mentions });
+  }
+
+  /** Enter saves, Escape drops the edit (and a new, empty-handed comment). */
+  private editKeydown(e: KeyboardEvent, save: () => void, cancel: () => void) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      save();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      cancel();
+    }
   }
 
   updated() {
@@ -166,6 +231,9 @@ export class CommentMargin extends LitElement {
 
   private renderReply(cardId: string, r: Reply) {
     const mine = r.author === this.myPubKeyB64;
+    const key = `${cardId}/${r.id}`;
+    const draft = this.drafts.get(key);
+    const dirty = this.isDirty(key, r.text);
     return html`<div class="reply">
       <div class="by">
         <agent-mention .agentPubKey=${decodeHashFromBase64(r.author)} size="18"></agent-mention>
@@ -176,14 +244,30 @@ export class CommentMargin extends LitElement {
           : nothing}
       </div>
       ${mine
-        ? html`<mention-box .value=${r.text} .mentions=${r.mentions ?? []} .people=${this.people}
-            @mention-input=${(e: CustomEvent) => { this.relayout(); this.emit('reply-change', { id: cardId, replyId: r.id, ...e.detail }); }}></mention-box>`
+        ? html`<mention-box .value=${draft?.text ?? r.text} .mentions=${draft?.mentions ?? r.mentions ?? []} .people=${this.people}
+            @mention-input=${(e: CustomEvent) => this.setDraft(key, e.detail)}
+            @keydown=${(e: KeyboardEvent) => this.editKeydown(e, () => this.saveReply(cardId, r), () => this.dropDraft(key))}></mention-box>
+            ${dirty ? this.renderEditActions(!draft!.text.trim(), () => this.saveReply(cardId, r), () => this.dropDraft(key)) : nothing}`
         : html`<div class="text">${this.renderText(r.text, r.mentions)}</div>`}
+    </div>`;
+  }
+
+  private renderEditActions(disabled: boolean, save: () => void, cancel: (() => void) | null) {
+    return html`<div class="edit-actions">
+      ${cancel ? html`<sl-button size="small" variant="text" @click=${(e: Event) => { e.stopPropagation(); cancel(); }}>${msg('Cancel')}</sl-button>` : nothing}
+      <sl-button size="small" variant="primary" ?disabled=${disabled} @click=${(e: Event) => { e.stopPropagation(); save(); }}>${msg('Save')}</sl-button>
     </div>`;
   }
 
   private renderCard(c: MarginCard) {
     const mine = c.author === this.myPubKeyB64;
+    const draft = this.drafts.get(c.id);
+    const isNew = mine && c.text === '';
+    const editing = mine && (isNew || this.isDirty(c.id, c.text));
+    const cancelEdit = () => {
+      this.dropDraft(c.id);
+      if (isNew && c.replies.length === 0) this.emit('comment-delete', { id: c.id });
+    };
     const top = this.tops.get(c.id) ?? c.anchorTop ?? 0;
     return html`<div class="card ${c.id === this.activeId ? 'active' : ''} ${c.resolved ? 'resolved' : ''}"
         data-card=${c.id} style=${styleMap({ top: `${top}px` })} role="group" tabindex="0"
@@ -193,11 +277,13 @@ export class CommentMargin extends LitElement {
         <agent-mention .agentPubKey=${decodeHashFromBase64(c.author)} size="20"></agent-mention>
         <sl-relative-time .date=${new Date(c.created)}></sl-relative-time>
         <span style="flex: 1"></span>
-        ${this.renderAssign(c)}
-        <sl-icon-button .src=${wrapPathInSvg(c.resolved ? mdiRestore : mdiCheck)}
-          label=${c.resolved ? msg('Reopen') : msg('Resolve')}
-          title=${c.resolved ? msg('Reopen comment') : msg('Resolve comment')}
-          @click=${(e: Event) => { e.stopPropagation(); this.emit('comment-resolve', { id: c.id, resolved: !c.resolved }); }}></sl-icon-button>
+        ${c.pending
+          ? nothing
+          : html`${this.renderAssign(c)}
+            <sl-icon-button .src=${wrapPathInSvg(c.resolved ? mdiRestore : mdiCheck)}
+              label=${c.resolved ? msg('Reopen') : msg('Resolve')}
+              title=${c.resolved ? msg('Reopen comment') : msg('Resolve comment')}
+              @click=${(e: Event) => { e.stopPropagation(); this.emit('comment-resolve', { id: c.id, resolved: !c.resolved }); }}></sl-icon-button>`}
         ${mine
           ? html`<sl-icon-button .src=${wrapPathInSvg(mdiDelete)} label=${msg('Delete comment')} title=${msg('Delete comment')}
               @click=${(e: Event) => { e.stopPropagation(); this.emit('comment-delete', { id: c.id }); }}></sl-icon-button>`
@@ -206,18 +292,22 @@ export class CommentMargin extends LitElement {
       ${c.assignee
         ? html`<div class="assignee">${msg('Assigned to')} <agent-mention .agentPubKey=${decodeHashFromBase64(c.assignee.agent)} size="16"></agent-mention></div>`
         : nothing}
-      ${c.range
+      ${c.pending && !c.range
+        ? html`<div class="quote orphan">${msg('The text you selected was deleted, so this comment cannot be saved:')} “${c.quote.slice(0, 60)}”</div>`
+        : c.range
         ? html`<div class="quote" title=${msg('Show in the text')}>“${c.quote.length > 60 ? `${c.quote.slice(0, 60)}…` : c.quote}”</div>`
         : html`<div class="quote orphan">${msg('Original text was deleted:')} “${c.quote.slice(0, 60)}”</div>`}
       ${mine
-        ? html`<mention-box class="body" rows="2" .value=${c.text} .mentions=${c.mentions ?? []} .people=${this.people}
+        ? html`<mention-box class="body" rows="2" .value=${draft?.text ?? c.text} .mentions=${draft?.mentions ?? c.mentions ?? []} .people=${this.people}
             placeholder=${msg('Your comment — type @ to mention someone')}
             @focusin=${() => this.emit('comment-activate', { id: c.id })}
-            @mention-input=${(e: CustomEvent) => { this.relayout(); this.emit('comment-change', { id: c.id, ...e.detail }); }}
-            @focusout=${(e: Event) => { if ((e.currentTarget as MentionBox).text.trim() === '' && c.replies.length === 0) this.emit('comment-delete', { id: c.id }); }}></mention-box>`
+            @mention-input=${(e: CustomEvent) => this.setDraft(c.id, e.detail)}
+            @keydown=${(e: KeyboardEvent) => this.editKeydown(e, () => this.saveComment(c), cancelEdit)}
+            @focusout=${(e: Event) => { if (isNew && (e.currentTarget as MentionBox).text.trim() === '' && c.replies.length === 0) this.emit('comment-delete', { id: c.id }); }}></mention-box>
+            ${editing ? this.renderEditActions(!(draft?.text ?? c.text).trim() || (!isNew && draft?.text === c.text) || (!!c.pending && !c.range), () => this.saveComment(c), isNew ? null : cancelEdit) : nothing}`
         : html`<div class="text">${this.renderText(c.text, c.mentions)}</div>`}
       ${c.replies.map(r => this.renderReply(c.id, r))}
-      ${c.id === this.activeId
+      ${c.id === this.activeId && !editing
         ? html`<div class="reply-box">
             <mention-box class="reply-input" placeholder=${msg('Reply…')} .people=${this.people}
               @mention-input=${(e: CustomEvent) => { this.replyMentions.set(c.id, e.detail.mentions); this.relayout(); }}
@@ -379,6 +469,12 @@ export class CommentMargin extends LitElement {
       margin-top: 6px;
       padding-top: 6px;
       border-top: 1px solid var(--sl-color-neutral-100);
+    }
+    .edit-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 4px;
+      margin-top: 4px;
     }
     .reply-box {
       display: flex;
