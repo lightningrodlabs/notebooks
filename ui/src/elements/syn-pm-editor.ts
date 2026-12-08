@@ -10,7 +10,8 @@ import { derived, get, StoreSubscriber } from '@holochain-open-dev/stores';
 import { consume } from '@lit/context';
 import { ProfilesStore, profilesStoreContext } from '@holochain-open-dev/profiles';
 import { toPromise } from '@holochain-open-dev/stores';
-import { wrapPathInSvg } from '@holochain-open-dev/elements';
+import { notify, wrapPathInSvg } from '@holochain-open-dev/elements';
+import { msg } from '@lit/localize';
 import { mdiCommentPlusOutline } from '@mdi/js';
 import '@shoelace-style/shoelace/dist/components/button/button.js';
 import '@shoelace-style/shoelace/dist/components/icon/icon.js';
@@ -45,7 +46,7 @@ import { SuggestionRange } from '../suggestions/ranges.js';
 import { SuggestDecoSpec, suggestDecorationSpecs } from '../suggestions/pm-decorations.js';
 import { SuggestHistory } from '../suggestions/history.js';
 import { TextChange, runSuggestOp, suggestOpFor } from '../suggestions/editor-change.js';
-import { changesOnlyText, suggestedChange } from '../suggestions/pm-transaction.js';
+import { changesOnlyText, renumbersOrderedList, suggestedChange } from '../suggestions/pm-transaction.js';
 import type { SuggestEdit } from '../suggestions/ops.js';
 import { placeAddButton } from '../comments/add-button.js';
 import { commentStyles } from '../comments/styles.js';
@@ -723,6 +724,12 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     if (oldText === newText) return;
 
     if (this.suggesting) {
+      if (renumbersOrderedList(oldState.doc, transactions)) {
+        // Not applied: body is unchanged, so the rebuild takes the edit out of the view.
+        queueMicrotask(() => this.rebuildFromBody());
+        notify(msg('Adding or removing a numbered list item is not available in Suggesting mode.'), 'warning');
+        return;
+      }
       this.suggestChange(oldText, suggestedChange(oldState.selection, transactions, oldText, newText, oldOffsets));
       return;
     }

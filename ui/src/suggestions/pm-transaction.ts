@@ -1,4 +1,5 @@
 import type { Transaction } from 'prosemirror-state';
+import type { Node as PMNode } from 'prosemirror-model';
 import { TextChange, textChange } from './editor-change';
 
 /**
@@ -44,4 +45,38 @@ export function suggestedChange(
   if (!change) return null;
   const backspace = !!range && selection.empty && range.to > range.from && selection.head === range.to;
   return { ...change, backspace };
+}
+
+/** The number the serializer writes for the list item at `index` of an ordered list. */
+const itemNumber = (list: PMNode, index: number) => (Number.isFinite(list.attrs.order) ? list.attrs.order : 1) + index;
+
+/**
+ * Whether the transactions change the number of a numbered list item that
+ * they keep (adding or removing an item before it). The serializer then
+ * rewrites that number, outside what the user changed, and the diff would
+ * suggest a replace over untouched text. Suggesting mode refuses such an edit.
+ */
+export function renumbersOrderedList(oldDoc: PMNode, transactions: readonly Transaction[]): boolean {
+  if (transactions.length === 0) return false;
+  const newDoc = transactions[transactions.length - 1].doc;
+  let renumbers = false;
+  oldDoc.descendants((node, pos) => {
+    if (renumbers) return false;
+    if (node.type.name !== 'ordered_list') return true;
+    node.forEach((item, offset, index) => {
+      if (renumbers) return;
+      // The item's start, mapped through every step; an item the edit deleted has no number to keep.
+      let at = pos + 1 + offset;
+      for (const tr of transactions) {
+        const r = tr.mapping.mapResult(at, 1);
+        if (r.deletedAfter) return;
+        at = r.pos;
+      }
+      const $at = newDoc.resolve(at);
+      if ($at.parent.type.name !== 'ordered_list' || newDoc.nodeAt(at)?.type !== item.type) return;
+      if (itemNumber($at.parent, $at.index()) !== itemNumber(node, index)) renumbers = true;
+    });
+    return true;
+  });
+  return renumbers;
 }

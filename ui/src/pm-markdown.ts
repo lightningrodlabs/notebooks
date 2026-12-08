@@ -429,7 +429,8 @@ export function docToMarkdown(doc: PMNode): Serialized {
       });
     } else if (node.type.name === 'ordered_list') {
       // Ordered list: each item on its own line with number
-      let itemNum: number = node.attrs.order;
+      // A pasted <ol start="abc"> has no finite order; 0 is a real start.
+      let itemNum: number = Number.isFinite(node.attrs.order) ? node.attrs.order : 1;
       node.forEach((listItem) => {
         if (listItem.type.name === 'list_item') {
           // Serialize the paragraph content inside the list item
@@ -530,7 +531,7 @@ function buildPositionMaps(doc: PMNode, markdown: string): Maps {
       return; // Already handled newline
       
     } else if (node.type.name === 'ordered_list') {
-      let itemNum: number = node.attrs.order; // as the serializer numbers them
+      let itemNum: number = Number.isFinite(node.attrs.order) ? node.attrs.order : 1; // as the serializer numbers them
       node.forEach((listItem, listItemOffset) => {
         if (listItem.type.name === 'list_item') {
           const prefix = `${itemNum}. `;

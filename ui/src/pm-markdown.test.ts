@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { docToMarkdown, markdownToDoc, roundTrips } from './pm-markdown.js';
+import { docToMarkdown, markdownToDoc, richTextSchema, roundTrips } from './pm-markdown.js';
 
 const samples = [
   '# Title\n\nplain paragraph',
@@ -49,6 +49,23 @@ describe('position maps', () => {
   it('skip an ordered item marker of any width', () => {
     // pm 3 is the first character inside ordered_list > list_item > paragraph
     expect(docToMarkdown(markdownToDoc('10. ten')).mdToPm.get(4)).toBe(3);
+  });
+
+  it('number a list whose order is not a number from 1, and map its text', () => {
+    // Reached by pasted HTML such as <ol start="abc">.
+    const { nodes } = richTextSchema;
+    const doc = nodes.doc.create(null, [nodes.ordered_list.create({ order: NaN }, [
+      nodes.list_item.create(null, [nodes.paragraph.create(null, [richTextSchema.text('a')])]),
+      nodes.list_item.create(null, [nodes.paragraph.create(null, [richTextSchema.text('b')])]),
+    ])]);
+    const s = docToMarkdown(doc);
+    expect(s.markdown).toBe('1. a\n2. b');
+    expect(s.mdToPm.get(3)).toBe(3);
+  });
+
+  it('keep a list that starts at 0', () => {
+    expect(roundTrip('0. a\n1. b')).toBe('0. a\n1. b');
+    expect(docToMarkdown(markdownToDoc('0. a')).mdToPm.get(3)).toBe(3);
   });
 
   it('skip a kept bullet marker', () => {

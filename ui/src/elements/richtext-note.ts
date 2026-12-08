@@ -42,6 +42,7 @@ import { Profile, ProfilesStore, profilesStoreContext } from '@holochain-open-de
 
 import {
   hashState,
+  notify,
   notifyError,
   onSubmit,
   sharedStyles,
@@ -73,6 +74,7 @@ import {
 } from "../grammar";
 import { stripFrontMatter, textOf } from "../text";
 import { roundTrips } from "../pm-markdown";
+import { nextRoundTripGate } from "../suggestions/round-trip-gate";
 import { tagsOf } from "../tags";
 import { NoteIndex, noteIndexContext } from "../note-index";
 import "./note-tags.js";
@@ -530,15 +532,37 @@ export class RichtextNote extends LitElement {
 
   private _checkedBody: string | undefined;
 
-  private checkRoundTrip(sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState>) {
+  /**
+   * Updates `_roundTrips` (see nextRoundTripGate: checked only while
+   * suggesting or when `entering`). A note that turns lossy while suggesting
+   * switches to Editing, and the user is told: the next keystrokes edit the note.
+   */
+  private checkRoundTrip(sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState>, entering = false) {
     const doc = get(sessionStore.docState);
     if (!doc) return;
     const body = textOf(doc);
-    if (body === this._checkedBody) return;
-    this._checkedBody = body;
-    // The diff runs on the raw body; the original is what the note says without pending suggestions.
-    this._roundTrips = roundTrips(body) && roundTrips(textOf(doc, "original"));
-    if (!this._roundTrips) this._suggesting = false;
+    const next = nextRoundTripGate(
+      { checkedBody: this._checkedBody, roundTrips: this._roundTrips },
+      body,
+      this._suggesting || entering,
+      // The diff runs on the raw body; the original is what the note says without pending suggestions.
+      () => roundTrips(body) && roundTrips(textOf(doc, "original")),
+    );
+    this._checkedBody = next.checkedBody;
+    this._roundTrips = next.roundTrips;
+    if (!this._roundTrips && this._suggesting) {
+      this._suggesting = false;
+      notify(msg("Suggesting mode was turned off: this note now has markdown that the rich text editor rewrites."), "warning");
+    }
+  }
+
+  /** Turns Suggesting on, unless the note does not round trip; the button then shows why it is disabled. */
+  private enterSuggesting() {
+    const session = this._session?.value;
+    const sessionStore = session?.status === "complete" ? session.value?.[0] : undefined;
+    if (!sessionStore) return;
+    this.checkRoundTrip(sessionStore, true);
+    if (this._roundTrips) this._suggesting = true;
   }
 
   renderModeSwitch() {
@@ -551,7 +575,7 @@ export class RichtextNote extends LitElement {
         variant=${this._suggesting ? "primary" : "default"}
         ?disabled=${!this._roundTrips}
         title=${this._roundTrips ? "" : msg("This note has markdown that the rich text editor rewrites. Use the markdown editor to suggest.")}
-        @click=${() => { this._suggesting = true; }}
+        @click=${() => this.enterSuggesting()}
       >${msg("Suggesting")}</sl-button>
     </sl-button-group>`;
   }

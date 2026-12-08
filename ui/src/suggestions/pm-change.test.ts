@@ -3,7 +3,8 @@ import { EditorState, TextSelection, Transaction } from 'prosemirror-state';
 import { docToMarkdown, markdownToDoc, richTextSchema as schema } from '../pm-markdown';
 import { PmOffsets } from '../pm-offsets';
 import { TextChange, textChange } from './editor-change';
-import { suggestedChange } from './pm-transaction';
+import { splitListItem } from 'prosemirror-schema-list';
+import { renumbersOrderedList, suggestedChange } from './pm-transaction';
 
 /**
  * The invariant every change must meet: applied to the old text it gives the
@@ -160,5 +161,42 @@ describe('suggestedChange', () => {
   it('falls back to the diff for a transaction with several steps', () => {
     const two = (s: EditorState) => s.tr.delete(1, 2).delete(2, 3);
     expect(changeOf('abcd', 1, 1, two)).toEqual({ from: 0, to: 3, text: 'b', backspace: false });
+  });
+});
+
+describe('renumbersOrderedList', () => {
+  /** The transaction `edit` makes on `text` with the caret at markdown offset `at`. */
+  const run = (text: string, at: number, edit: (s: EditorState) => Transaction | null) => {
+    const state = stateOn(text, posOf(text, at));
+    const tr = edit(state)!;
+    return { renumbers: renumbersOrderedList(state.doc, [tr]), after: docToMarkdown(tr.doc).markdown };
+  };
+  const enter = (s: EditorState) => {
+    let out: Transaction | null = null;
+    splitListItem(schema.nodes.list_item)(s, tr => { out = tr; });
+    return out;
+  };
+  /** Deletes the list item holding the caret. */
+  const deleteItem = (s: EditorState) => {
+    const $pos = s.selection.$head;
+    const depth = [...Array($pos.depth + 1).keys()].reverse().find(d => $pos.node(d).type.name === 'list_item')!;
+    return s.tr.delete($pos.before(depth), $pos.after(depth));
+  };
+
+  it('is true for Enter after the first item of a numbered list', () => {
+    expect(run('1. a\n2. b\n3. c', 4, enter)).toEqual({ renumbers: true, after: '1. a\n2. \n3. b\n4. c' });
+  });
+
+  it('is true for deleting the middle item of a four-item list', () => {
+    expect(run('1. a\n2. b\n3. c\n4. d', 8, deleteItem)).toEqual({ renumbers: true, after: '1. a\n2. c\n3. d' });
+  });
+
+  it('is false for an edit inside one item', () => {
+    expect(run('1. a\n2. b\n3. c', 8, s => s.tr.insertText('x'))).toEqual({ renumbers: false, after: '1. a\n2. xb\n3. c' });
+  });
+
+  it('is false for Enter after the last item, and for a bullet list', () => {
+    expect(run('1. a\n2. b', 9, enter).renumbers).toBe(false);
+    expect(run('- a\n- b\n- c', 3, enter).renumbers).toBe(false);
   });
 });
