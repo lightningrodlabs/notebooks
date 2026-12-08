@@ -797,7 +797,7 @@ export class MarkdownNote extends LitElement {
           </div>
 
           <div slot="end" class="flex-scrollable-parent">
-            ${isWeaveContext() ? html`
+            ${isWeaveContext() && this._view !== View.Edit ? html`
             <sl-button
               class="rendered-pocket"
               circle
