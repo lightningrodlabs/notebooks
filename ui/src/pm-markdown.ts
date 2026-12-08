@@ -7,8 +7,15 @@ import { addListNodes } from 'prosemirror-schema-list';
  * serializer over the basic schema plus lists. Pure, so it can be tested
  * without a DOM.
  */
+const listNodes = addListNodes(basicSchema.spec.nodes, 'paragraph block*', 'block');
+
 export const richTextSchema = new Schema({
-  nodes: addListNodes(basicSchema.spec.nodes, 'paragraph block*', 'block'),
+  // `bullet` keeps a bullet item's marker and the space after it ('- ', '* ',
+  // '-\t'), so the item serializes back to the markdown it was parsed from.
+  nodes: listNodes.update('list_item', {
+    ...listNodes.get('list_item'),
+    attrs: { bullet: { default: '- ' } },
+  }),
   marks: basicSchema.spec.marks,
 });
 
@@ -40,8 +47,9 @@ export function markdownToDoc(text: string): PMNode {
       nodes.push(richTextSchema.node('paragraph'));
       i += 1;
     } else {
-      // Check for heading
-      const headingMatch = line.match(/^(#{1,6})\s(.+)$/);
+      // Check for heading. Heading and ordered list markers take a literal space,
+      // the only separator the serializer writes back.
+      const headingMatch = line.match(/^(#{1,6}) (.+)$/);
       if (headingMatch) {
         const level = headingMatch[1].length;
         const content = richTextSchema.text(headingMatch[2]);
@@ -76,7 +84,7 @@ export function markdownToDoc(text: string): PMNode {
             const itemMatch = lines[i].match(/^[-*]\s(.+)$/);
             if (!itemMatch) break;
             const content = parseInlineFormatting(itemMatch[1]);
-            listItems.push(richTextSchema.node('list_item', null, [
+            listItems.push(richTextSchema.node('list_item', { bullet: lines[i].slice(0, 2) }, [
               richTextSchema.node('paragraph', null, content)
             ]));
             i += 1;
@@ -88,12 +96,12 @@ export function markdownToDoc(text: string): PMNode {
       
       // Check for ordered list - group consecutive items
       if (!handled) {
-        const orderedMatch = line.match(/^(\d+)\.\s(.+)$/);
+        const orderedMatch = line.match(/^(\d+)\. (.+)$/);
         if (orderedMatch) {
           const listItems: PMNode[] = [];
           const startOrder = parseInt(orderedMatch[1], 10);
           while (i < lines.length) {
-            const itemMatch = lines[i].match(/^\d+\.\s(.+)$/);
+            const itemMatch = lines[i].match(/^\d+\. (.+)$/);
             if (!itemMatch) break;
             const content = parseInlineFormatting(itemMatch[1]);
             listItems.push(richTextSchema.node('list_item', null, [
@@ -159,7 +167,9 @@ function parseInlineFormatting(text: string): PMNode[] | undefined {
     // Check for links [text](url)
     if (!handled && text[i] === '[') {
       const closeBracket = text.indexOf(']', i + 1);
-      if (closeBracket !== -1 && text[closeBracket + 1] === '(') {
+      // An empty span would make an empty text node, which ProseMirror refuses;
+      // these guards leave such spans as plain text.
+      if (closeBracket > i + 1 && text[closeBracket + 1] === '(') {
         const closeParen = text.indexOf(')', closeBracket + 2);
         if (closeParen !== -1) {
           const linkText = text.substring(i + 1, closeBracket);
@@ -175,7 +185,7 @@ function parseInlineFormatting(text: string): PMNode[] | undefined {
     // Check for bold+italic (*** or ***)
     if (!handled && text.substring(i, i + 3) === '***') {
       const end = text.indexOf('***', i + 3);
-      if (end !== -1) {
+      if (end > i + 3) {
         const content = text.substring(i + 3, end);
         const marks = [richTextSchema.marks.strong.create(), richTextSchema.marks.em.create()];
         nodes.push(richTextSchema.text(content, marks));
@@ -187,7 +197,7 @@ function parseInlineFormatting(text: string): PMNode[] | undefined {
     // Check for bold (** or **)
     if (!handled && text.substring(i, i + 2) === '**') {
       const end = text.indexOf('**', i + 2);
-      if (end !== -1) {
+      if (end > i + 2) {
         const content = text.substring(i + 2, end);
         const mark = richTextSchema.marks.strong.create();
         nodes.push(richTextSchema.text(content, [mark]));
@@ -211,7 +221,7 @@ function parseInlineFormatting(text: string): PMNode[] | undefined {
     // Check for code (` or `)
     if (!handled && text[i] === '`') {
       const end = text.indexOf('`', i + 1);
-      if (end !== -1) {
+      if (end > i + 1) {
         const content = text.substring(i + 1, end);
         const mark = richTextSchema.marks.code.create();
         nodes.push(richTextSchema.text(content, [mark]));
@@ -232,6 +242,14 @@ function parseInlineFormatting(text: string): PMNode[] | undefined {
   }
   
   return nodes.length > 0 ? nodes : undefined;
+}
+
+/**
+ * Whether `text` comes back unchanged through parse and serialize. Where it
+ * does not, the editor's diff would rewrite markdown the user never touched.
+ */
+export function roundTrips(text: string): boolean {
+  return docToMarkdown(markdownToDoc(text)).markdown === text;
 }
 
 export function docToMarkdown(doc: PMNode): Serialized {
@@ -406,13 +424,12 @@ export function docToMarkdown(doc: PMNode): Serialized {
               itemText += prefix + (child.text || '') + suffix;
             }
           });
-          lines.push(`- ${itemText}`);
+          lines.push(`${listItem.attrs.bullet}${itemText}`);
         }
       });
     } else if (node.type.name === 'ordered_list') {
       // Ordered list: each item on its own line with number
-      const order = node.attrs.order || 1;
-      let itemNum = order;
+      let itemNum: number = node.attrs.order;
       node.forEach((listItem) => {
         if (listItem.type.name === 'list_item') {
           // Serialize the paragraph content inside the list item
@@ -513,7 +530,7 @@ function buildPositionMaps(doc: PMNode, markdown: string): Maps {
       return; // Already handled newline
       
     } else if (node.type.name === 'ordered_list') {
-      let itemNum = 1;
+      let itemNum: number = node.attrs.order; // as the serializer numbers them
       node.forEach((listItem, listItemOffset) => {
         if (listItem.type.name === 'list_item') {
           const prefix = `${itemNum}. `;
