@@ -669,10 +669,14 @@ export class SynPmEditor extends LitElement implements CommentsHost {
   }
 
   private updateAddButton() {
-    if (!this.view || this.view.state.selection.empty) {
+    // No button on the selection that just got a comment: it comes back when the selection changes.
+    const done = this._commentedSelection;
+    const sel = this.view?.state.selection;
+    if (!this.view || !sel || sel.empty || (done && done.from === sel.from && done.to === sel.to)) {
       if (this._addButton) this._addButton = null;
       return;
     }
+    this._commentedSelection = null;
     try {
       const coords = this.view.coordsAtPos(this.view.state.selection.to);
       const container = this.editorEl.parentElement as HTMLElement; // .editor-container, the scrolling box the button is positioned in
@@ -682,7 +686,12 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     }
   }
 
+  /** The selection the last comment was made on, in ProseMirror positions. */
+  private _commentedSelection: { from: number; to: number } | null = null;
+
   private addCommentFromSelection() {
+    const { from, to } = this.view!.state.selection;
+    this._commentedSelection = { from, to };
     const id = this.comments.createFromSelection();
     this._addButton = null;
     if (!id) return;

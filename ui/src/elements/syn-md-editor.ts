@@ -638,16 +638,23 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
     }
     const a = this.editor.indexFromPos(range.anchor);
     const h = this.editor.indexFromPos(range.head);
-    if (a === h) {
+    // No button on the selection that just got a comment: it comes back when the selection changes.
+    const done = this._commentedSelection;
+    if (a === h || (done && done.from === Math.min(a, h) && done.to === Math.max(a, h))) {
       this._addButton = null;
       return;
     }
+    this._commentedSelection = null;
     const end = a > h ? range.anchor : range.head;
     const coords = this.editor.charCoords(end, 'window');
     this._addButton = placeAddButton(coords, this.textEl.getBoundingClientRect(), this.textEl.scrollTop, this.textEl.scrollLeft);
   }
 
+  /** The selection the last comment was made on. */
+  private _commentedSelection: { from: number; to: number } | null = null;
+
   private addCommentFromSelection() {
+    this._commentedSelection = this.commentSelection();
     const id = this.comments.createFromSelection();
     this._addButton = null;
     if (!id) return;
