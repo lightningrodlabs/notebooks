@@ -21,6 +21,7 @@ function setup(body: string) {
     requestUpdate() {},
     anchorTop: () => 0,
     paint() {},
+    paintSuggestions() {},
     commentSelection: () => selection,
   } as unknown as CommentsHost;
   const c = new CommentsController(host);
@@ -32,6 +33,56 @@ function setup(body: string) {
     edit: (fn: (s: TextEditorState) => void) => { doc = Automerge.change(doc, fn); publish(); },
   };
 }
+
+/** A pending insertion of 'brave' by someone else: the record plus its `suggest:` mark. */
+function withSuggestion() {
+  const t = setup('hello brave world');
+  const id = 'sug-1';
+  const painted: [unknown[], string | null][] = [];
+  (t.c as any).host.paintSuggestions = (r: unknown[], a: string | null) => painted.push([r, a]);
+  t.edit(s => {
+    s.comments![id] = { id, author: 'other', created: 1, text: '', quote: '', resolved: false, replies: [], kind: 'suggestion' } as any;
+    Automerge.mark(s, ['body'], { start: 6, end: 11, expand: 'none' }, `suggest:${id}`, 'ins');
+  });
+  return { t, id, painted };
+}
+
+describe('a suggestion', () => {
+  it('is painted, gets a card with a summary, and is found by a click', () => {
+    const { t, id, painted } = withSuggestion();
+    expect(t.c.suggestionRanges).toEqual([{ id, kind: 'ins', start: 6, end: 11, author: 'other' }]);
+    expect(painted.at(-1)).toEqual([t.c.suggestionRanges, null]);
+    expect(t.c.cards()[0]).toMatchObject({ id, kind: 'suggestion', summary: 'Add: “brave”' });
+    expect(t.c.idAt(8)).toBe(id);
+    expect(t.c.idAt(0)).toBeNull();
+    t.c.activate(id);
+    expect(painted.at(-1)![1]).toBe(id);
+  });
+
+  it('is accepted through the grammar', () => {
+    const { t, id } = withSuggestion();
+    t.c.acceptSuggestion(id);
+    expect(t.doc().comments![id]).toMatchObject({ resolved: true, outcome: 'accepted' });
+    expect(t.doc().body).toBe('hello brave world');
+    expect(t.c.suggestionRanges).toEqual([]);
+  });
+
+  it('is rejected through the grammar', () => {
+    const { t, id } = withSuggestion();
+    t.c.rejectSuggestion(id);
+    expect(t.doc().comments![id]).toMatchObject({ resolved: true, outcome: 'rejected' });
+    expect(t.doc().body).toBe('hello  world');
+  });
+
+  it('is dismissed once its text is gone', () => {
+    const { t, id } = withSuggestion();
+    t.edit(s => Automerge.splice(s, ['body'], 6, 5, ''));
+    expect(t.c.cards()[0]).toMatchObject({ id, range: null, suggestion: [] });
+    t.c.dismissSuggestion(id);
+    expect(t.doc().comments![id].resolved).toBe(true);
+    expect(t.doc().comments![id].outcome).toBeUndefined();
+  });
+});
 
 describe('a new comment', () => {
   it('stays out of the doc until saved, then is added over its range', () => {

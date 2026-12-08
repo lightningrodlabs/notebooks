@@ -5,11 +5,11 @@ import { SliceStore } from '@holochain-syn/core';
 import { TextEditorEphemeralState, TextEditorState, textEditorGrammar } from '../grammar';
 import { textOf } from '../text';
 import { CommentRange, Segment, segments } from './ranges';
-import { commentsView, CommentView, visibleRanges } from './model';
+import { commentAt, commentsView, CommentView, visibleRanges } from './model';
 import { cursorToPosition } from '../utils';
 import { CommentFilter } from './filters';
 import { toCriticMarkup } from './criticmarkup';
-import { suggestionRanges } from '../suggestions/ranges';
+import { SuggestionRange, suggestionRanges } from '../suggestions/ranges';
 import { CommentCounts, countComments } from './counts';
 
 export interface MarginCard extends CommentView {
@@ -41,6 +41,8 @@ export interface CommentsHost extends ReactiveControllerHost {
   paint(segs: Segment[], activeId: string | null): void;
   /** The current selection in markdown offsets, or null when collapsed. */
   commentSelection(): { from: number; to: number } | null;
+  /** Draw (or clear) suggestion ranges. No color is passed: the host maps `author` to one. */
+  paintSuggestions(ranges: SuggestionRange[], activeId: string | null): void;
 }
 
 type Ops = ReturnType<typeof textEditorGrammar.changes>;
@@ -77,6 +79,9 @@ export class CommentsController implements ReactiveController {
   ranges: CommentRange[] = [];
 
   segs: Segment[] = [];
+
+  /** Pending suggestion ranges, by position. */
+  suggestionRanges: SuggestionRange[] = [];
 
   /** Total including resolved ones: whether there is anything to show at all. */
   total = 0;
@@ -140,21 +145,30 @@ export class CommentsController implements ReactiveController {
       if (range) this.ranges = [...this.ranges, range].sort((a, b) => a.start - b.start || a.end - b.end);
     }
     this.segs = segments(this.ranges);
+    this.suggestionRanges = suggestionRanges(this.doc);
     this.counts = countComments(this.doc.comments);
-    this.total = this.counts.open + this.counts.resolved + (this.pending ? 1 : 0);
+    this.total = this.counts.open + this.counts.resolved + this.counts.suggestions + (this.pending ? 1 : 0);
     this.host.paint(this.segs, this.activeId);
+    this.host.paintSuggestions(this.suggestionRanges, this.activeId);
     this.host.requestUpdate();
   }
 
   /** Repaint only (the host rebuilt its view and lost its decorations). */
   repaint() {
     this.host.paint(this.segs, this.activeId);
+    this.host.paintSuggestions(this.suggestionRanges, this.activeId);
+  }
+
+  /** The comment or suggestion whose text is at `offset` (innermost wins), or null. */
+  idAt(offset: number): string | null {
+    return commentAt([...this.ranges, ...this.suggestionRanges], offset);
   }
 
   activate(id: string | null) {
     if (this.activeId === id) return;
     this.activeId = id;
     this.host.paint(this.segs, id);
+    this.host.paintSuggestions(this.suggestionRanges, id);
     this.host.requestUpdate();
   }
 
@@ -236,6 +250,19 @@ export class CommentsController implements ReactiveController {
 
   resolve(id: string, resolved: boolean) {
     this.change(g => g.setResolved(id, resolved));
+  }
+
+  acceptSuggestion(id: string) {
+    this.change(g => g.acceptSuggestion(id));
+  }
+
+  rejectSuggestion(id: string) {
+    this.change(g => g.rejectSuggestion(id));
+  }
+
+  /** Closes a suggestion whose text no longer exists. */
+  dismissSuggestion(id: string) {
+    this.change(g => g.dismissSuggestion(id));
   }
 
   reply(id: string, text: string, mentions?: string[]) {

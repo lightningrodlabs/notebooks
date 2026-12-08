@@ -28,6 +28,9 @@ export function commentMarginTemplate(
       @comment-reply=${(e: CustomEvent) => c.reply(e.detail.id, e.detail.text, e.detail.mentions)}
       @reply-change=${(e: CustomEvent) => c.setReplyText(e.detail.id, e.detail.replyId, e.detail.text, e.detail.mentions)}
       @reply-delete=${(e: CustomEvent) => c.removeReply(e.detail.id, e.detail.replyId)}
+      @suggestion-accept=${(e: CustomEvent) => c.acceptSuggestion(e.detail.id)}
+      @suggestion-reject=${(e: CustomEvent) => c.rejectSuggestion(e.detail.id)}
+      @suggestion-dismiss=${(e: CustomEvent) => c.dismissSuggestion(e.detail.id)}
       @toggle-resolved=${(e: CustomEvent) => c.setShowResolved(e.detail.show)}
       @filter-change=${(e: CustomEvent) => c.setFilter(e.detail.filter)}
       @copy-markdown=${() => c.copyCriticMarkup(nameOf)}

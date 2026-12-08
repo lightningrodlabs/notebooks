@@ -23,7 +23,7 @@ import { textOf } from '../text.js';
 import { nearestOccurrence, Reveal } from '../search.js';
 import { CommentsController, CommentsHost } from '../comments/controller.js';
 import { Segment } from '../comments/ranges.js';
-import { commentAt } from '../comments/model.js';
+import { SuggestionRange } from '../suggestions/ranges.js';
 import { placeAddButton } from '../comments/add-button.js';
 import { commentStyles } from '../comments/styles.js';
 import './comment-margin.js';
@@ -493,7 +493,7 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
         // caret move is the signal; keyboard moves only change the active card.
         const { from, to } = transformedRanges[0];
         if (from === to && (e.origin === '*mouse' || e.origin === '+move')) {
-          const id = commentAt(this.comments.ranges, from);
+          const id = this.comments.idAt(from);
           this.comments.activate(id);
           if (id && e.origin === '*mouse') this.requestShowComments();
         }
@@ -509,6 +509,9 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
   }
 
   // ---- comments (CommentsHost) ----
+
+  /** Painted in a later task. */
+  paintSuggestions(_ranges: SuggestionRange[], _activeId: string | null) {}
 
   paint(segs: Segment[], activeId: string | null) {
     if (!this.editor) return;

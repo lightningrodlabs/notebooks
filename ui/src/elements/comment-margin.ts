@@ -5,7 +5,7 @@ import { styleMap } from 'lit/directives/style-map.js';
 import { decodeHashFromBase64 } from '@holochain/client';
 import { msg } from '@lit/localize';
 import { wrapPathInSvg } from '@holochain-open-dev/elements';
-import { mdiAccountArrowLeftOutline, mdiCheck, mdiContentCopy, mdiDelete, mdiRestore } from '@mdi/js';
+import { mdiAccountArrowLeftOutline, mdiCheck, mdiClose, mdiContentCopy, mdiDelete, mdiRestore } from '@mdi/js';
 import '@holochain-open-dev/profiles/dist/elements/agent-mention.js';
 import '@shoelace-style/shoelace/dist/components/button/button.js';
 import '@shoelace-style/shoelace/dist/components/icon-button/icon-button.js';
@@ -49,7 +49,12 @@ const FALLBACK_HEIGHT = 80;
  * {id, text, mentions}, comment-delete {id}, comment-resolve {id, resolved},
  * comment-assign {id, agent | null}, comment-reply {id, text, mentions},
  * reply-change {id, replyId, text, mentions}, reply-delete {id, replyId},
- * toggle-resolved {show}, filter-change {filter}, copy-markdown.
+ * toggle-resolved {show}, filter-change {filter}, copy-markdown,
+ * suggestion-accept {id}, suggestion-reject {id}, suggestion-dismiss {id}.
+ *
+ * A suggestion card (`kind === 'suggestion'`) shows its summary instead of a
+ * text box: its `text` is always '', so it must never be treated as a blank
+ * new comment.
  */
 @customElement('comment-margin')
 export class CommentMargin extends LitElement {
@@ -259,11 +264,30 @@ export class CommentMargin extends LitElement {
     </div>`;
   }
 
+  /** The summary, then Accept and Reject, a Dismiss for a detached one, or the outcome once closed. */
+  private renderSuggestion(c: MarginCard) {
+    const send = (name: string) => (e: Event) => { e.stopPropagation(); this.emit(name, { id: c.id }); };
+    const pendingActions = (c.suggestion ?? []).length > 0
+      ? html`<sl-icon-button .src=${wrapPathInSvg(mdiCheck)} label=${msg('Accept')} title=${msg('Accept suggestion')}
+            @click=${send('suggestion-accept')}></sl-icon-button>
+          <sl-icon-button .src=${wrapPathInSvg(mdiClose)} label=${msg('Reject')} title=${msg('Reject suggestion')}
+            @click=${send('suggestion-reject')}></sl-icon-button>`
+      : html`<span class="orphan-note">${msg('The suggested text no longer exists.')}</span>
+          <sl-button size="small" @click=${send('suggestion-dismiss')}>${msg('Dismiss')}</sl-button>`;
+    return html`<div class="suggestion-summary">${c.summary}</div>
+      <div class="suggestion-actions">
+        ${c.resolved
+          ? html`<span class="outcome">${c.outcome === 'accepted' ? msg('Accepted') : c.outcome === 'rejected' ? msg('Rejected') : msg('Dismissed')}</span>`
+          : pendingActions}
+      </div>`;
+  }
+
   private renderCard(c: MarginCard) {
     const mine = c.author === this.myPubKeyB64;
     const draft = this.drafts.get(c.id);
-    const isNew = mine && c.text === '';
-    const editing = mine && (isNew || this.isDirty(c.id, c.text));
+    const isSug = c.kind === 'suggestion';
+    const isNew = mine && !isSug && c.text === '';
+    const editing = mine && !isSug && (isNew || this.isDirty(c.id, c.text));
     const cancelEdit = () => {
       this.dropDraft(c.id);
       if (isNew && c.replies.length === 0) this.emit('comment-delete', { id: c.id });
@@ -277,7 +301,7 @@ export class CommentMargin extends LitElement {
         <agent-mention .agentPubKey=${decodeHashFromBase64(c.author)} size="20"></agent-mention>
         <sl-relative-time .date=${new Date(c.created)}></sl-relative-time>
         <span style="flex: 1"></span>
-        ${c.pending
+        ${c.pending || isSug
           ? nothing
           : html`${this.renderAssign(c)}
             <sl-icon-button .src=${wrapPathInSvg(c.resolved ? mdiRestore : mdiCheck)}
@@ -292,12 +316,16 @@ export class CommentMargin extends LitElement {
       ${c.assignee
         ? html`<div class="assignee">${msg('Assigned to')} <agent-mention .agentPubKey=${decodeHashFromBase64(c.assignee.agent)} size="16"></agent-mention></div>`
         : nothing}
-      ${c.pending && !c.range
+      ${isSug
+        ? this.renderSuggestion(c)
+        : c.pending && !c.range
         ? html`<div class="quote orphan">${msg('The text you selected was deleted, so this comment cannot be saved:')} “${c.quote.slice(0, 60)}”</div>`
         : c.range
         ? html`<div class="quote" title=${msg('Show in the text')}>“${c.quote.length > 60 ? `${c.quote.slice(0, 60)}…` : c.quote}”</div>`
         : html`<div class="quote orphan">${msg('Original text was deleted:')} “${c.quote.slice(0, 60)}”</div>`}
-      ${mine
+      ${isSug
+        ? nothing
+        : mine
         ? html`<mention-box class="body" rows="2" .value=${draft?.text ?? c.text} .mentions=${draft?.mentions ?? c.mentions ?? []} .people=${this.people}
             placeholder=${msg('Your comment — type @ to mention someone')}
             @focusin=${() => this.emit('comment-activate', { id: c.id })}
@@ -464,6 +492,24 @@ export class CommentMargin extends LitElement {
     .text {
       white-space: pre-wrap;
       word-break: break-word;
+    }
+    .suggestion-summary {
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .suggestion-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 4px;
+    }
+    .orphan-note {
+      flex: 1;
+      color: var(--sl-color-warning-700);
+    }
+    .outcome {
+      color: var(--sl-color-neutral-600);
+      font-style: italic;
     }
     .reply {
       margin-top: 6px;

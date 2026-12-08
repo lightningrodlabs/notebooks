@@ -38,7 +38,7 @@ import { textOf } from '../text.js';
 import { findHits, Reveal } from '../search.js';
 import { CommentsController, CommentsHost } from '../comments/controller.js';
 import { Segment } from '../comments/ranges.js';
-import { commentAt } from '../comments/model.js';
+import { SuggestionRange } from '../suggestions/ranges.js';
 import { placeAddButton } from '../comments/add-button.js';
 import { commentStyles } from '../comments/styles.js';
 import './comment-margin.js';
@@ -1008,7 +1008,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
         handleClick(_view, pos) {
           self.docToText(self.view!.state.doc);
           const offset = self.proseMirrorPosToMarkdownPos(pos);
-          const id = commentAt(self.comments.ranges, offset);
+          const id = self.comments.idAt(offset);
           self.comments.activate(id);
           if (id) self.requestShowComments();
           return false;
@@ -1022,6 +1022,9 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     const pm = this.markdownPosToProseMirrorPos(offset);
     return Math.max(0, Math.min(pm, this.view ? this.view.state.doc.content.size : 0));
   }
+
+  /** Painted in a later task. */
+  paintSuggestions(_ranges: SuggestionRange[], _activeId: string | null) {}
 
   paint(segs: Segment[], activeId: string | null) {
     if (!this.view) return;
