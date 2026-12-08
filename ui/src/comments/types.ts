@@ -32,6 +32,12 @@ export interface Comment {
   /** Agents mentioned in `text` (AgentPubKeyB64). */
   mentions?: string[];
   assignee?: Assignment;
+  /** Set on a suggestion record; its range is the `suggest:<id>` mark. */
+  kind?: 'suggestion';
+  /** How a resolved suggestion ended. */
+  outcome?: 'accepted' | 'rejected';
+  /** The suggested text once closed, kept for the history view. */
+  closed?: { ins?: string; del?: string };
 }
 
 /** A comment's range is the Automerge mark `comment:<id>` on the body. */

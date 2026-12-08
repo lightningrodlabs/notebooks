@@ -1,3 +1,5 @@
+import { originalText, type DocLike } from './suggestions/ranges';
+
 /**
  * One YAML front matter block: opening fence, lines whose first non-blank
  * one is a `key:`, closing fence. The key check keeps a note that merely
@@ -26,7 +28,13 @@ export function displayTitleOf(text: string, fallback: string): string {
   return title || fallback;
 }
 
-/** The note's markdown: an Automerge Text under `body` (empty for a missing state). */
-export function textOf(state: { body?: string } | undefined): string {
-  return typeof state?.body === 'string' ? state.body : '';
+export type TextView = 'raw' | 'original';
+
+/**
+ * The note's markdown: an Automerge Text under `body` (empty for a missing
+ * state). 'original' leaves out text that pending suggestions insert.
+ */
+export function textOf(state: DocLike | undefined, view: TextView = 'raw'): string {
+  if (typeof state?.body !== 'string') return '';
+  return view === 'original' ? originalText(state) : state.body;
 }

@@ -1,5 +1,19 @@
 import { describe, it, expect } from 'vitest';
+import * as Automerge from '@automerge/automerge';
 import { textOf } from './text';
+import { suggestMarkName } from './suggestions/types';
+
+describe('textOf views', () => {
+  const d = Automerge.change(Automerge.from<any>({ body: 'hello brave world', comments: {} }), s => {
+    s.comments.s1 = { id: 's1', author: 'a', created: 1, text: '', quote: '', resolved: false, replies: [], kind: 'suggestion' };
+    Automerge.mark(s, ['body'], { start: 6, end: 12, expand: 'none' }, suggestMarkName('s1'), 'ins');
+  });
+  it('raw is the body, original drops pending insertions', () => {
+    expect(textOf(d)).toBe('hello brave world');
+    expect(textOf(d, 'original')).toBe('hello world');
+    expect(textOf(undefined, 'original')).toBe('');
+  });
+});
 
 describe('textOf', () => {
   it('returns the body', () => {
