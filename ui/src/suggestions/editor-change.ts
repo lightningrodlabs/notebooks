@@ -55,3 +55,37 @@ export function lineBreaks(body: string, start: number, end: number): number[] {
 export function suggestClassName(kind: SuggestKind, active: boolean): string {
   return `nb-suggest-${kind}${active ? ' nb-suggest-active' : ''}`;
 }
+
+/** A change that replaces `[from, to)` of the old text with `text`. */
+export interface TextChange { from: number; to: number; text: string }
+
+/**
+ * The change from `oldText` to `newText`. A prefix/suffix diff is ambiguous
+ * inside a run of equal characters (Backspace in "abb|b" reads as deleting
+ * the last b), so `hint`, the range the editor really changed, decides: it is
+ * taken when it explains the change, else the diff slides toward it as far
+ * as equal characters allow.
+ */
+export function textChange(oldText: string, newText: string, hint?: { from: number; to: number }): TextChange | null {
+  if (oldText === newText) return null;
+  if (hint && hint.from <= hint.to && hint.to <= oldText.length) {
+    const { from, to } = hint;
+    const end = newText.length - (oldText.length - to);
+    if (end >= from && oldText.slice(0, from) === newText.slice(0, from) && oldText.slice(to) === newText.slice(end)) {
+      return { from, to, text: newText.slice(from, end) };
+    }
+  }
+  let from = 0;
+  while (from < oldText.length && from < newText.length && oldText[from] === newText[from]) from += 1;
+  let suffix = 0;
+  while (suffix < oldText.length - from && suffix < newText.length - from
+    && oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]) suffix += 1;
+  let to = oldText.length - suffix;
+  let end = newText.length - suffix;
+  // Moving left by one is the same change when the character entering the window equals the one leaving it.
+  const target = Math.max(0, hint?.from ?? from);
+  while (from > target && oldText[from - 1] === oldText[to - 1] && newText[from - 1] === newText[end - 1]) {
+    from -= 1; to -= 1; end -= 1;
+  }
+  return { from, to, text: newText.slice(from, end) };
+}

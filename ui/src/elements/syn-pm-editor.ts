@@ -44,8 +44,8 @@ import { Segment } from '../comments/ranges.js';
 import { SuggestionRange } from '../suggestions/ranges.js';
 import { SuggestDecoSpec, suggestDecorationSpecs } from '../suggestions/pm-decorations.js';
 import { SuggestHistory } from '../suggestions/history.js';
-import { caretAfterSuggest, runSuggestOp, suggestOpFor } from '../suggestions/editor-change.js';
-import { changesOnlyText } from '../suggestions/pm-transaction.js';
+import { TextChange, runSuggestOp, suggestOpFor } from '../suggestions/editor-change.js';
+import { changesOnlyText, suggestedChange } from '../suggestions/pm-transaction.js';
 import type { SuggestEdit } from '../suggestions/ops.js';
 import { placeAddButton } from '../comments/add-button.js';
 import { commentStyles } from '../comments/styles.js';
@@ -456,30 +456,28 @@ export class SynPmEditor extends LitElement implements CommentsHost {
   }
 
   /**
-   * An edit in Suggesting mode: the diff between the two serializations
-   * becomes one suggestion operation, recorded for undo. A delete leaves its
-   * text in body, so the view is rebuilt from body once this dispatch is done.
+   * An edit in Suggesting mode (see `suggestedChange`) becomes one suggestion
+   * operation, recorded for undo. A delete leaves its text in body, so the
+   * view is rebuilt from body once this dispatch is done.
    */
-  private suggestChange(oldText: string, newText: string, selection: { anchor: number; head: number }) {
-    // The diff's offsets are body offsets only while the view shows body. A
+  private suggestChange(oldText: string, change: (TextChange & { backspace: boolean }) | null) {
+    // The change's offsets are body offsets only while the view shows body. A
     // second edit before the rebuild below has run would land elsewhere:
     // drop it and show body again.
     if (oldText !== textOf(get(this.slice.docState))) {
       queueMicrotask(() => this.rebuildFromBody());
       return;
     }
-    const changes = this.diffTexts(oldText, newText);
-    const from = changes[0].position;
-    const to = from + (changes.find(c => c.type === 'delete')?.length ?? 0);
-    const op = suggestOpFor(from, to, changes.find(c => c.type === 'insert')?.text ?? '');
-    if (!op) return;
+    const op = change && suggestOpFor(change.from, change.to, change.text);
+    if (!change || !op) return;
     let edit: SuggestEdit | undefined;
     let caret: number | undefined;
     this.writeOwnEdit(() => this.slice.change((state, eph) => {
       const grammar = textEditorGrammar.changes(this.slice.myPubKey, state, eph);
       edit = runSuggestOp(grammar, op);
-      // The grammar put my cursor at caretEnd.
-      caret = caretAfterSuggest(edit, selection, { from, to });
+      // Backspace stays before the struck text; anything else goes past it,
+      // where the grammar already put my cursor.
+      caret = change.backspace ? edit.caretStart : edit.caretEnd;
       if (caret !== edit.caretEnd) grammar.changeSelection(caret, 0);
     }));
     if (!edit) return;
@@ -662,7 +660,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
 
         const docChanged = transactions.some(tr => tr.docChanged);
         if (docChanged) {
-          self.syncDocumentToSyn(oldState, newState.doc);
+          self.syncDocumentToSyn(oldState, newState.doc, transactions);
         }
 
         // Sync selection changes
@@ -681,13 +679,10 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     });
   }
 
-  private syncDocumentToSyn(oldState: EditorState, newDoc: PMNode) {
+  private syncDocumentToSyn(oldState: EditorState, newDoc: PMNode, transactions: readonly Transaction[]) {
     const oldText = this.docToText(oldState.doc);
-    // The caret before the edit, read against the old doc's maps.
-    const selection = {
-      anchor: this.proseMirrorPosToMarkdownPos(oldState.selection.anchor),
-      head: this.proseMirrorPosToMarkdownPos(oldState.selection.head),
-    };
+    // The old doc's lookups, for reading the transaction's range.
+    const oldOffsets = this.offsets!;
     const newText = this.docToText(newDoc);
 
     console.log('[syncDocumentToSyn] old:', oldText);
@@ -696,7 +691,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     if (oldText === newText) return;
 
     if (this.suggesting) {
-      this.suggestChange(oldText, newText, selection);
+      this.suggestChange(oldText, suggestedChange(oldState.selection, transactions, oldText, newText, oldOffsets));
       return;
     }
 

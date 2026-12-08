@@ -72,6 +72,7 @@ describe('PmOffsets.toOffset', () => {
 
   it('maps the end of formatted text to before its closing markup', () => {
     expect(offsetsOf('**ab**').offsets.toOffset(3)).toBe(4);
+    expect(offsetsOf('ab **cd** ef').offsets.toOffset(6)).toBe(7); // cd| is inside the bold, as typing there is
   });
 
   it('maps an empty block to its line', () => {

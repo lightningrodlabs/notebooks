@@ -80,15 +80,22 @@ export class PmOffsets {
   toOffset(pos: number): number {
     const { pmToMd } = this.ser;
     const at = Math.max(0, Math.min(pos, this.doc.content.size));
-    const exact = pmToMd.get(at);
-    if (exact !== undefined) return exact;
     const $pos = this.doc.resolve(at);
     if ($pos.parent.isTextblock) {
+      // After the text before it, as ProseMirror's marks extend: `**cd|** ef` is
+      // inside the closing `**`, not past it at the space.
       const start = $pos.start();
       for (let p = at - 1; p >= start; p -= 1) {
         const md = pmToMd.get(p);
-        if (md !== undefined) return md + (at - p);
+        if (md === undefined) continue;
+        if (this.doc.nodeAt(p)?.isText) return md + (at - p);
+        break; // after an image: its markdown has no inside to stop in
       }
+    }
+    const exact = pmToMd.get(at);
+    if (exact !== undefined) return exact;
+    if ($pos.parent.isTextblock) {
+      const start = $pos.start();
       // No mapped text before it in the block: an empty block is its whole line.
       const index = this.blockStarts.indexOf(start);
       if (this.linesAreBlocks && index !== -1 && $pos.parent.content.size === 0) return this.lineEnd(index);
