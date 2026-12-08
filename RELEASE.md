@@ -71,10 +71,39 @@ A client older than this version shows pending suggestions as ordinary text,
 with no marking. Suggested additions look like normal text, and text suggested
 for deletion is still shown.
 
+An older client shows each suggestion as a comment card with empty text. It
+can resolve that card: the suggestion then stops counting, and both the
+suggested text and the text marked for deletion stay in the note. It can also
+reopen a closed suggestion. On the suggestion author's own older client, the
+card looks like a new blank comment. Leaving it (blur or Escape) deletes the
+suggestion, with the same effect as resolving it.
+
+A JSON export from this version, imported into an older version, loses the
+suggestion marks. Suggested additions and text marked for deletion both arrive
+as plain text.
+
 The rich text editor's position mapping is now correct by one character.
 Comments created in the rich text editor before this version now highlight one
-character to the left. If people use old and new versions together, their
-cursors in rich text notes appear one character apart.
+character to the left. Comments created in the markdown editor now highlight
+the correct text in the rich text editor. If people use old and new versions
+together, their cursors in rich text notes appear one character apart.
+
+Limits of Suggesting mode in the rich text editor:
+
+- Formatting (bold, headings, lists, links and so on) is blocked.
+- Suggesting is disabled on a note whose markdown the rich text editor
+  rewrites. Use the markdown editor to suggest there. If a note becomes like
+  this while you suggest, the editor switches to Editing mode and tells you.
+- Adding or removing a numbered list item is refused, because it would
+  renumber the items after it.
+- Backspace at the start of a list item does nothing.
+- `- `, `1. `, `# ` or `> ` typed at the start of a line goes in as text. Once
+  accepted, the markdown makes it a list, heading or quote.
+
+Build step: `ui/src/pm-menu.ts` imports `prosemirror-menu`, which is only a
+transitive dependency today. Before the release build, run
+`npm install prosemirror-menu -w ui` and commit the changed `ui/package.json`
+and lockfile.
 
 The note index is rebuilt once after the update, because its stored format
 version changed.

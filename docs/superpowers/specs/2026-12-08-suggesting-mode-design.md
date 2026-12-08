@@ -113,6 +113,7 @@ Concurrent cases all converge without duplicated text:
 - Accept and accept, or reject and reject: the same unmarks and the same deletes.
 - Accept and reject of a lone `ins`, or of a lone `del`: the text is deleted in both cases.
 - Accept and reject of a replacement: accept deletes the old text and reject deletes the new text, so the merge deletes both. Nothing is duplicated, but neither text is left in the note. The closed card holds both texts in `closed`, so a person can put the right one back. The owner accepted this rare case on 2026-12-08.
+- Undo and accept of a replacement: if the author undoes a replacement while another person accepts it, the merge deletes the old text, the new text and the record. Unlike accept and reject, no closed card keeps the texts.
 
 A closed suggestion card has no Reopen button. Its Delete button stays.
 
