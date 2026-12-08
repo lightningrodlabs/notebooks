@@ -164,3 +164,49 @@ export function suggestReplace(state: TextEditorState, me: string, from: number,
     caretEnd: ins.caretEnd,
   };
 }
+
+/** The record, if it is a pending suggestion. */
+function pending(state: TextEditorState, id: string) {
+  const rec = state.comments?.[id];
+  return rec && rec.kind === 'suggestion' && !rec.resolved ? rec : undefined;
+}
+
+/**
+ * Accept deletes the `del` text and unmarks the `ins`; reject does the reverse.
+ * Concurrent runs converge: each side only unmarks or deletes the same characters.
+ */
+function close(state: TextEditorState, id: string, outcome: 'accepted' | 'rejected') {
+  const rec = pending(state, id);
+  if (!rec) return;
+  const ranges = suggestionRanges(state).filter(r => r.id === id);
+  const text = body(state);
+  const closed: { ins?: string; del?: string } = {};
+  for (const kind of ['ins', 'del'] as const) {
+    const parts = ranges.filter(r => r.kind === kind).map(r => text.slice(r.start, r.end));
+    if (parts.length > 0) closed[kind] = parts.join(' … ');
+  }
+  rec.closed = closed;
+  const drop = outcome === 'accepted' ? 'del' : 'ins';
+  const name = suggestMarkName(id);
+  // Last to first, so the offsets of earlier ranges stay valid.
+  for (const r of [...ranges].reverse()) {
+    if (r.kind === drop) Automerge.splice(state as any, BODY, r.start, r.end - r.start);
+    else Automerge.unmark(state as any, BODY, { start: r.start, end: r.end, expand: 'none' }, name);
+  }
+  rec.resolved = true;
+  rec.outcome = outcome;
+}
+
+export function acceptSuggestion(state: TextEditorState, id: string): void {
+  close(state, id, 'accepted');
+}
+
+export function rejectSuggestion(state: TextEditorState, id: string): void {
+  close(state, id, 'rejected');
+}
+
+/** For a pending suggestion with no marks left. Sets resolved, no outcome. */
+export function dismissSuggestion(state: TextEditorState, id: string): void {
+  const rec = pending(state, id);
+  if (rec) rec.resolved = true;
+}

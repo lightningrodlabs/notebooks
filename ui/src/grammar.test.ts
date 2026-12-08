@@ -128,6 +128,35 @@ describe('suggestion operations in the grammar', () => {
     const dels = Automerge.marks(d.state, ['body']).filter(m => m.value === 'del');
     expect(dels.map(m => [m.start, m.end])).toEqual([[0, 2], [3, 5]]);
   });
+
+  it('acceptSuggestion, rejectSuggestion and dismissSuggestion resolve the record', () => {
+    let d = fresh('abcd');
+    let id = '';
+    d = apply(d, g => { id = g.suggestReplace(1, 2, 'X').id!; });
+    d = apply(d, g => g.acceptSuggestion(id));
+    expect(d.state.body).toBe('aXd');
+    expect(d.state.comments![id]).toMatchObject({ resolved: true, outcome: 'accepted' });
+
+    d = apply(d, g => { id = g.suggestInsert(0, 'Y').id!; });
+    d = apply(d, g => g.rejectSuggestion(id));
+    expect(d.state.body).toBe('aXd');
+    expect(d.state.comments![id]).toMatchObject({ resolved: true, outcome: 'rejected' });
+
+    d = apply(d, g => { id = g.suggestDelete(0, 1).id!; });
+    d = apply(d, g => g.dismissSuggestion(id));
+    expect(d.state.body).toBe('aXd');
+    expect(d.state.comments![id].resolved).toBe(true);
+    expect(d.state.comments![id].outcome).toBeUndefined();
+  });
+
+  it('deleteComment also removes the suggest mark', () => {
+    let d = fresh('abcd');
+    let id = '';
+    d = apply(d, g => { id = g.suggestReplace(1, 2, 'X').id!; });
+    d = apply(d, g => g.deleteComment(id));
+    expect(d.state.comments![id]).toBeUndefined();
+    expect(Automerge.marks(d.state, ['body'])).toEqual([]);
+  });
 });
 
 describe('tags in the grammar', () => {

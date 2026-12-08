@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import * as Automerge from '@automerge/automerge';
-import { plainInsert, suggestInsert, suggestDelete, suggestReplace, SuggestEdit } from './ops';
+import {
+  plainInsert, suggestInsert, suggestDelete, suggestReplace, SuggestEdit,
+  acceptSuggestion, rejectSuggestion, dismissSuggestion,
+} from './ops';
 import { suggestionRanges } from './ranges';
 import { TextEditorState } from '../grammar';
 
@@ -251,5 +254,162 @@ describe('suggestReplace', () => {
     expect(e.id).toBe(ins.id);
     expect(marksOf(d)).toEqual([{ id: ins.id, kind: 'ins', start: 1, end: 2 }]);
     expect(records(d)).toEqual([ins.id]);
+  });
+});
+
+/** Two copies of `doc` with their own actor ids, as two people editing offline. */
+function fork(doc: Doc): [Doc, Doc] {
+  return [Automerge.clone(doc, { actor: 'aa'.repeat(16) }), Automerge.clone(doc, { actor: 'bb'.repeat(16) })];
+}
+
+/** Merges both ways, checks that both sides agree, and returns the merged doc. */
+function merge(a: Doc, b: Doc): Doc {
+  const ab = Automerge.merge(Automerge.clone(a), b);
+  const ba = Automerge.merge(Automerge.clone(b), a);
+  expect(ab.body).toBe(ba.body);
+  expect(suggestionRanges(ab)).toEqual(suggestionRanges(ba));
+  expect(ab.comments).toEqual(ba.comments);
+  return ab;
+}
+
+const allSuggestMarks = (doc: Doc) => Automerge.marks(doc, ['body']).filter(m => m.name.startsWith('suggest:'));
+
+/** 'abcd' with 'bc' replaced by 'X': body 'abcXd'. */
+const replaced = () => run(fresh('abcd'), s => suggestReplace(s, A, 1, 2, 'X'));
+
+describe('accept, reject, dismiss', () => {
+  it('accept keeps ins text and removes del text', () => {
+    let [d, e] = replaced();
+    [d] = run(d, s => acceptSuggestion(s, e.id!));
+    expect(d.body).toBe('aXd');
+    expect(allSuggestMarks(d)).toEqual([]);
+    expect(d.comments![e.id!]).toMatchObject({ resolved: true, outcome: 'accepted', closed: { ins: 'X', del: 'bc' } });
+  });
+
+  it('reject removes ins text and keeps del text', () => {
+    let [d, e] = replaced();
+    [d] = run(d, s => rejectSuggestion(s, e.id!));
+    expect(d.body).toBe('abcd');
+    expect(allSuggestMarks(d)).toEqual([]);
+    expect(d.comments![e.id!]).toMatchObject({ resolved: true, outcome: 'rejected', closed: { ins: 'X', del: 'bc' } });
+  });
+
+  it('accept across a line break joins the lines', () => {
+    let [d, e] = run(fresh('a\nb'), s => suggestDelete(s, A, 1, 1));
+    [d] = run(d, s => acceptSuggestion(s, e.id!));
+    expect(d.body).toBe('ab');
+    expect(d.comments![e.id!].closed).toEqual({ del: '\n' });
+  });
+
+  it('joins several ranges of one kind', () => {
+    let [d, del] = run(fresh('abcde'), s => suggestDelete(s, A, 1, 3));
+    [d] = run(d, s => plainInsert(s, 2, 'X'));
+    [d] = run(d, s => acceptSuggestion(s, del.id!));
+    expect(d.body).toBe('aXe');
+    expect(d.comments![del.id!].closed).toEqual({ del: 'b … cd' });
+  });
+
+  it('accept twice changes nothing more', () => {
+    let [d, e] = replaced();
+    [d] = run(d, s => acceptSuggestion(s, e.id!));
+    const before = Automerge.getHeads(d);
+    [d] = run(d, s => acceptSuggestion(s, e.id!));
+    [d] = run(d, s => rejectSuggestion(s, e.id!));
+    [d] = run(d, s => dismissSuggestion(s, e.id!));
+    expect(Automerge.getHeads(d)).toEqual(before);
+    expect(d.body).toBe('aXd');
+    expect(d.comments![e.id!].outcome).toBe('accepted');
+  });
+
+  it('does nothing for a missing record or an ordinary comment', () => {
+    let d = Automerge.from<TextEditorState>({
+      body: 'ab',
+      comments: { c: { id: 'c', author: A, created: 0, text: 'hi', quote: '', resolved: false, replies: [] } },
+    });
+    const before = Automerge.getHeads(d);
+    [d] = run(d, s => { acceptSuggestion(s, 'c'); rejectSuggestion(s, 'c'); dismissSuggestion(s, 'c'); acceptSuggestion(s, 'none'); });
+    expect(Automerge.getHeads(d)).toEqual(before);
+  });
+
+  it('dismiss resolves a suggestion with no marks', () => {
+    let [d, e] = run(fresh('abcd'), s => suggestDelete(s, A, 1, 2));
+    [d] = run(d, s => { Automerge.splice(s as any, ['body'], 0, 4); });
+    expect(marksOf(d)).toEqual([]);
+    [d] = run(d, s => dismissSuggestion(s, e.id!));
+    const rec = d.comments![e.id!];
+    expect(rec.resolved).toBe(true);
+    expect(rec.outcome).toBeUndefined();
+    expect(rec.closed).toBeUndefined();
+    expect(d.body).toBe('');
+  });
+
+  describe('concurrent', () => {
+    it('accept + accept of a replacement: new text once', () => {
+      const [d0, e] = replaced();
+      const [a0, b0] = fork(d0);
+      const [a] = run(a0, s => acceptSuggestion(s, e.id!));
+      const [b] = run(b0, s => acceptSuggestion(s, e.id!));
+      const m = merge(a, b);
+      expect(m.body).toBe('aXd');
+      expect(allSuggestMarks(m)).toEqual([]);
+      expect(m.comments![e.id!]).toMatchObject({ resolved: true, outcome: 'accepted', closed: { ins: 'X', del: 'bc' } });
+    });
+
+    it('reject + reject of a replacement: old text once', () => {
+      const [d0, e] = replaced();
+      const [a0, b0] = fork(d0);
+      const [a] = run(a0, s => rejectSuggestion(s, e.id!));
+      const [b] = run(b0, s => rejectSuggestion(s, e.id!));
+      const m = merge(a, b);
+      expect(m.body).toBe('abcd');
+      expect(allSuggestMarks(m)).toEqual([]);
+      expect(m.comments![e.id!]).toMatchObject({ resolved: true, outcome: 'rejected' });
+    });
+
+    it('accept + reject of a lone ins: text gone', () => {
+      const [d0, e] = run(fresh('ab'), s => suggestInsert(s, A, 1, 'X'));
+      const [a0, b0] = fork(d0);
+      const [a] = run(a0, s => acceptSuggestion(s, e.id!));
+      const [b] = run(b0, s => rejectSuggestion(s, e.id!));
+      const m = merge(a, b);
+      expect(m.body).toBe('ab');
+      expect(suggestionRanges(m)).toEqual([]);
+      expect(m.comments![e.id!]).toMatchObject({ resolved: true, closed: { ins: 'X' } });
+    });
+
+    it('accept + reject of a lone del: text gone', () => {
+      const [d0, e] = run(fresh('abcd'), s => suggestDelete(s, A, 1, 2));
+      const [a0, b0] = fork(d0);
+      const [a] = run(a0, s => acceptSuggestion(s, e.id!));
+      const [b] = run(b0, s => rejectSuggestion(s, e.id!));
+      const m = merge(a, b);
+      // Accept deletes 'bc'; reject only unmarks it, so the delete wins.
+      expect(m.body).toBe('ad');
+      expect(suggestionRanges(m)).toEqual([]);
+      expect(m.comments![e.id!]).toMatchObject({ resolved: true, closed: { del: 'bc' } });
+    });
+
+    it('accept + reject of a replacement: both gone, closed holds both', () => {
+      const [d0, e] = replaced();
+      const [a0, b0] = fork(d0);
+      const [a] = run(a0, s => acceptSuggestion(s, e.id!));
+      const [b] = run(b0, s => rejectSuggestion(s, e.id!));
+      const m = merge(a, b);
+      expect(m.body).toBe('ad');
+      expect(suggestionRanges(m)).toEqual([]);
+      expect(m.comments![e.id!]).toMatchObject({ resolved: true, closed: { ins: 'X', del: 'bc' } });
+    });
+
+    it('accept while the author extends the ins: late text is plain', () => {
+      const [d0, e] = run(fresh('ab'), s => suggestInsert(s, A, 1, 'X'));
+      const [a0, b0] = fork(d0);
+      const [a] = run(a0, s => acceptSuggestion(s, e.id!));
+      const [b, late] = run(b0, s => suggestInsert(s, A, 2, 'Y'));
+      expect(late.id).toBe(e.id);
+      const m = merge(a, b);
+      expect(m.body).toBe('aXYb');
+      expect(suggestionRanges(m)).toEqual([]);
+      expect(m.comments![e.id!]).toMatchObject({ resolved: true, outcome: 'accepted', closed: { ins: 'X' } });
+    });
   });
 });

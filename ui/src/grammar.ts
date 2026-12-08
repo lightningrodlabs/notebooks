@@ -2,7 +2,11 @@ import { AgentPubKey, encodeHashToBase64 } from '@holochain/client';
 import * as Automerge from '@automerge/automerge';
 import { Comment, markName } from './comments/types';
 import { tagKey } from './tags';
-import { SuggestEdit, plainInsert, suggestDelete, suggestInsert, suggestReplace } from './suggestions/ops';
+import {
+  SuggestEdit, plainInsert, suggestDelete, suggestInsert, suggestReplace,
+  acceptSuggestion, rejectSuggestion, dismissSuggestion,
+} from './suggestions/ops';
+import { suggestMarkName } from './suggestions/types';
 
 /** A participant's selection: an Automerge cursor into `body` plus the selection length. */
 export interface AgentSelection {
@@ -81,6 +85,15 @@ export const textEditorGrammar = {
         setCursor(edit.caretEnd, 0);
         return edit;
       },
+      acceptSuggestion(id: string) {
+        acceptSuggestion(state, id);
+      },
+      rejectSuggestion(id: string) {
+        rejectSuggestion(state, id);
+      },
+      dismissSuggestion(id: string) {
+        dismissSuggestion(state, id);
+      },
       changeSelection(from: number, characterCount: number) {
         const safeFrom = Math.max(0, Math.min(from, len()));
         setCursor(safeFrom, characterCount);
@@ -136,11 +149,12 @@ export const textEditorGrammar = {
         const c = state.comments?.[id];
         if (c) c.resolved = resolved;
       },
+      /** Also removes a suggestion's `suggest:` marks. */
       deleteComment(id: string) {
-        const name = markName(id);
+        const names = [markName(id), suggestMarkName(id)];
         for (const m of Automerge.marks(state as any, BODY)) {
-          if (m.name === name) {
-            Automerge.unmark(state as any, BODY, { start: m.start, end: m.end, expand: 'none' }, name);
+          if (names.includes(m.name)) {
+            Automerge.unmark(state as any, BODY, { start: m.start, end: m.end, expand: 'none' }, m.name);
           }
         }
         if (state.comments && id in state.comments) delete state.comments[id];
