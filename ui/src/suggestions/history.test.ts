@@ -214,4 +214,15 @@ describe('SuggestHistory', () => {
     expect(s.undo()).toBe(false);
     expect(s.redo()).toBe(false);
   });
+
+  it('canUndo and canRedo follow the stacks', () => {
+    const s = session('abcd');
+    expect([s.history.canUndo, s.history.canRedo]).toEqual([false, false]);
+    s.edit(st => suggestDelete(st, A, 1, 1));
+    expect([s.history.canUndo, s.history.canRedo]).toEqual([true, false]);
+    s.undo();
+    expect([s.history.canUndo, s.history.canRedo]).toEqual([false, true]);
+    s.history.clear();
+    expect([s.history.canUndo, s.history.canRedo]).toEqual([false, false]);
+  });
 });

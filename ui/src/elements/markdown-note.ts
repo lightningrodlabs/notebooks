@@ -604,8 +604,26 @@ export class MarkdownNote extends LitElement {
   _showComments = false;
 
   private commentCount(sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState> | undefined, state: TextEditorState): number {
-    // Open comments only: resolved ones are done and should not ask for attention.
-    return countComments(sessionStore ? get(sessionStore.docState)?.comments : state.comments).open;
+    // Open comments and pending suggestions: resolved ones are done and should not ask for attention.
+    const counts = countComments(sessionStore ? get(sessionStore.docState)?.comments : state.comments);
+    return counts.open + counts.suggestions;
+  }
+
+  /** Suggesting mode in the editor: local to this note view, never stored in the document. */
+  @state()
+  _suggesting = false;
+
+  renderModeSwitch() {
+    return html`<sl-button-group label=${msg("Editing mode")} style="margin-left: 8px;">
+      <sl-button size="small" class="nb-mode-editing"
+        variant=${this._suggesting ? "default" : "primary"}
+        @click=${() => { this._suggesting = false; }}
+      >${msg("Editing")}</sl-button>
+      <sl-button size="small" class="nb-mode-suggesting"
+        variant=${this._suggesting ? "primary" : "default"}
+        @click=${() => { this._suggesting = true; }}
+      >${msg("Suggesting")}</sl-button>
+    </sl-button-group>`;
   }
 
   renderCommentsToggle(sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState> | undefined, state: TextEditorState) {
@@ -752,6 +770,7 @@ export class MarkdownNote extends LitElement {
             <sl-icon slot="prefix" .src=${wrapPathInSvg(mdiSourceBranch)}></sl-icon>
             ${this._workspaceName}
           </sl-button>
+          ${this._view !== View.View ? this.renderModeSwitch() : ""}
           ${this.renderCommentsToggle(sessionStore, state)}
           <slot name="toolbar-action"></slot>
         </div>
@@ -766,6 +785,7 @@ export class MarkdownNote extends LitElement {
                   .slice=${sessionStore}
                   .reveal=${this.reveal}
                   .showComments=${this._showComments}
+                  .suggesting=${this._suggesting}
                   @show-comments=${() => { this._showComments = true; }}
                   @history-state-changed=${(event: CustomEvent<EditorHistoryState>) => {
                     this.updateEditorHistoryState(event);

@@ -1,6 +1,6 @@
 import { css, html, LitElement } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import { SliceStore } from '@holochain-syn/core';
+import { getFolkColors, SliceStore } from '@holochain-syn/core';
 import '@vanillawc/wc-codemirror/index.js';
 import * as Automerge from '@automerge/automerge';
 import {
@@ -9,7 +9,7 @@ import {
   encodeHashToBase64,
 } from '@holochain/client';
 import { sharedStyles, wrapPathInSvg } from '@holochain-open-dev/elements';
-import { derived, StoreSubscriber } from '@holochain-open-dev/stores';
+import { derived, get, StoreSubscriber } from '@holochain-open-dev/stores';
 import { consume } from '@lit/context';
 import { ProfilesStore, profilesStoreContext } from '@holochain-open-dev/profiles';
 import { toPromise } from '@holochain-open-dev/stores';
@@ -24,12 +24,17 @@ import { nearestOccurrence, Reveal } from '../search.js';
 import { CommentsController, CommentsHost } from '../comments/controller.js';
 import { Segment } from '../comments/ranges.js';
 import { SuggestionRange } from '../suggestions/ranges.js';
+import { SuggestHistory } from '../suggestions/history.js';
+import {
+  caretAfterSuggest, lineBreaks, runSuggestOp, suggestClassName, suggestOpFor,
+} from '../suggestions/editor-change.js';
 import { placeAddButton } from '../comments/add-button.js';
 import { commentStyles } from '../comments/styles.js';
 import './comment-margin.js';
 import { CommentMargin } from './comment-margin.js';
 import { commentMarginTemplate } from '../comments/margin-template.js';
 import { Person } from '../comments/people.js';
+import type { SuggestEdit } from '../suggestions/ops.js';
 import {
   AgentSelection,
   TextEditorEphemeralState,
@@ -116,6 +121,16 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
 
   @state()
   _localChangeCurrentIndex: number = -1;
+
+  /**
+   * Suggesting mode: edits become suggestions. The note shell owns the mode.
+   * Each mode keeps its own undo stack, and undo acts on the current mode's.
+   */
+  @property({ type: Boolean })
+  suggesting = false;
+
+  /** Undo and redo of the edits made in Suggesting mode. */
+  private _suggestHistory = new SuggestHistory();
 
   // docState (the live automerge doc), not state: cursor and undo anchors
   // resolve element ids via Automerge.getObjectId, which needs a real
@@ -246,10 +261,12 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
   }
 
   get canUndo() {
+    if (this.suggesting) return this._suggestHistory.canUndo;
     return this._localChangeCurrentIndex >= 0;
   }
 
   get canRedo() {
+    if (this.suggesting) return this._suggestHistory.canRedo;
     return this._localChangeCurrentIndex < this._localChanges.length - 1;
   }
 
@@ -316,7 +333,17 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
     return inverseChange;
   }
 
+  /** Runs a SuggestHistory step in one synchronous slice change. */
+  private suggestHistoryChange = (fn: (state: TextEditorState, me: string) => void) => {
+    const me = encodeHashToBase64(this.slice.myPubKey);
+    this.slice.change(state => fn(state, me));
+  };
+
   onUndoShortcut() {
+    if (this.suggesting) {
+      if (this._suggestHistory.undo(this.suggestHistoryChange)) this.emitHistoryState();
+      return;
+    }
     if (this._localChangeCurrentIndex < 0) return;
 
     const historyIndex = this._localChangeCurrentIndex;
@@ -338,6 +365,10 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
   }
 
   onRedoShortcut() {
+    if (this.suggesting) {
+      if (this._suggestHistory.redo(this.suggestHistoryChange)) this.emitHistoryState();
+      return;
+    }
     if (this._localChangeCurrentIndex >= this._localChanges.length - 1) return;
 
     const nextIndex = this._localChangeCurrentIndex + 1;
@@ -366,6 +397,7 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
     // History anchors are cursors into the previous note; none of them may be replayed here.
     this._localChanges = [];
     this._localChangeCurrentIndex = -1;
+    this._suggestHistory.clear();
     this.emitHistoryState();
     this._sliceUnsub?.();
     this._sliceUnsub = derived([this.slice.docState, this.slice.ephemeral], i => i).subscribe(
@@ -405,6 +437,7 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
 
   updated(changed: Map<string | number | symbol, unknown>) {
     if (changed.has('slice') && this.editor) this.bindSlice();
+    if (changed.has('suggesting')) this.emitHistoryState();
     this.applyReveal();
     if (this._pendingFocus && this.marginEl) {
       this.marginEl.focusCard(this._pendingFocus);
@@ -442,6 +475,11 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
         ch: e.to.ch,
       });
       const insertedText = e.text.join('\n');
+      if (this.suggesting) {
+        // Undo and redo come from our own history; CodeMirror's stays empty.
+        if (e.origin !== 'undo' && e.origin !== 'redo') this.onSuggestedChange(fromIndex, toIndex, insertedText);
+        return;
+      }
       const removedText = e.removed ? e.removed.join('\n') : '';
       const redoStart = this.createHistoryAnchor(fromIndex);
 
@@ -510,8 +548,35 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
 
   // ---- comments (CommentsHost) ----
 
-  /** Painted in a later task. */
-  paintSuggestions(_ranges: SuggestionRange[], _activeId: string | null) {}
+  /** CodeMirror TextMarkers and `¶` bookmarks currently painted for suggestions. */
+  private _suggestMarks: Array<{ clear(): void }> = [];
+
+  paintSuggestions(ranges: SuggestionRange[], activeId: string | null) {
+    if (!this.editor) return;
+    for (const m of this._suggestMarks) m.clear();
+    this._suggestMarks = [];
+    // Skip while the editor shows older text than Syn: the state subscriber
+    // repaints after setValue. Read the store, which a change updates at once.
+    const doc = this.slice ? get(this.slice.docState) : undefined;
+    const body = doc ? textOf(doc) : undefined;
+    if (body === undefined || this.editor.doc.getValue() !== body) return;
+    for (const r of ranges) {
+      const { r: red, g, b } = getFolkColors(r.author);
+      const css = `--nb-suggest-color: rgb(${red},${g},${b})`;
+      const className = suggestClassName(r.kind, r.id === activeId);
+      this._suggestMarks.push(
+        this.editor.markText(this.editor.posFromIndex(r.start), this.editor.posFromIndex(r.end), { className, css })
+      );
+      // A line break has no glyph to color: draw a ¶ before it.
+      for (const at of lineBreaks(body, r.start, r.end)) {
+        const widget = document.createElement('span');
+        widget.className = `nb-suggest-break ${className}`;
+        widget.setAttribute('style', css);
+        widget.textContent = '¶';
+        this._suggestMarks.push(this.editor.setBookmark(this.editor.posFromIndex(at), { widget }));
+      }
+    }
+  }
 
   paint(segs: Segment[], activeId: string | null) {
     if (!this.editor) return;
@@ -574,6 +639,28 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
     const c = this.comments;
     if (!this.showComments || c.total === 0) return html``;
     return commentMarginTemplate(c, this.people(), this.nameOf);
+  }
+
+  /** A change in Suggesting mode: one suggestion operation, recorded for undo, then the caret. */
+  private onSuggestedChange(from: number, to: number, text: string) {
+    const op = suggestOpFor(from, to, text);
+    if (!op) return;
+    const selection = {
+      anchor: this.editor.indexFromPos(this.editor.getCursor('anchor')),
+      head: this.editor.indexFromPos(this.editor.getCursor('head')),
+    };
+    let edit: SuggestEdit | undefined;
+    this.slice.change((state, eph) => {
+      const grammar = textEditorGrammar.changes(this.slice.myPubKey, state, eph);
+      edit = runSuggestOp(grammar, op);
+      // The grammar put my cursor at caretEnd; the subscriber moves the caret to my cursor.
+      const caret = caretAfterSuggest(edit, selection, { from, to });
+      if (caret !== edit.caretEnd) grammar.changeSelection(caret, 0);
+    });
+    if (!edit) return;
+    // slice.change is synchronous, so docState already holds the edit.
+    this._suggestHistory.record(edit, get(this.slice.docState));
+    this.emitHistoryState();
   }
 
   onTextInserted(from: number, text: string) {

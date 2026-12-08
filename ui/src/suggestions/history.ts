@@ -194,6 +194,15 @@ export class SuggestHistory {
     return this.move(change, this.undone, this.done, reapply);
   }
 
+  /** For the toolbar's undo and redo buttons. */
+  get canUndo(): boolean {
+    return this.done.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.undone.length > 0;
+  }
+
   clear(): void {
     this.done = [];
     this.undone = [];
