@@ -81,4 +81,11 @@ describe('PmOffsets.toOffset', () => {
     expect(empty.content.size).toBe(0);
     expect(offsets.toOffset(5)).toBe(3);
   });
+
+  // The rich text editor publishes the caret after each edit: it must use the new doc's maps.
+  it('maps the caret after typing at the end of a paragraph only with the new doc', () => {
+    const caret = 5; // after typing x into "abc": paragraph start 1, plus four characters
+    expect(offsetsOf('abcx').offsets.toOffset(caret)).toBe(4);
+    expect(offsetsOf('abc').offsets.toOffset(caret)).not.toBe(4);
+  });
 });

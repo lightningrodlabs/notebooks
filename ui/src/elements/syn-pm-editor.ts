@@ -339,36 +339,35 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     const doc = this.createDocFromText(initialText);
 
     // Create editor state
-    const state = EditorState.create({
-      schema: this.schema,
-      doc,
-      plugins: [
-        // Before exampleSetup, whose keymap binds the same keys to prosemirror-history.
-        keymap({
-          'Mod-z': this.undoCommand,
-          'Shift-Mod-z': this.redoCommand,
-          'Mod-y': this.redoCommand,
-        }),
-        ...exampleSetup({ schema: this.schema, menuBar: false }),
-        this.createMenuPlugin(),
-        keymap({
-          'Tab': (state, dispatch) => {
-            // Try to sink list item first
-            if (sinkListItem(this.schema.nodes.list_item)(state, dispatch)) return true;
-            // Otherwise insert two spaces
-            if (dispatch) dispatch(state.tr.insertText('  ').scrollIntoView());
-            return true;
-          },
-          'Shift-Tab': (state, dispatch) =>
-            liftListItem(this.schema.nodes.list_item)(state, dispatch),
-        }),
-        this.createSuggestFilterPlugin(),
-        this.createSynPlugin(),
-        this.createCommentsPlugin(),
-        this.createSuggestionsPlugin(),
-        searchHitPlugin,
-      ],
-    });
+    const plugins = [
+      // Before exampleSetup, whose keymap binds the same keys to prosemirror-history.
+      keymap({
+        'Mod-z': this.undoCommand,
+        'Shift-Mod-z': this.redoCommand,
+        'Mod-y': this.redoCommand,
+      }),
+      ...exampleSetup({ schema: this.schema, menuBar: false }),
+      this.createMenuPlugin(),
+      keymap({
+        'Tab': (state, dispatch) => {
+          // Try to sink list item first
+          if (sinkListItem(this.schema.nodes.list_item)(state, dispatch)) return true;
+          // Otherwise insert two spaces
+          if (dispatch) dispatch(state.tr.insertText('  ').scrollIntoView());
+          return true;
+        },
+        'Shift-Tab': (state, dispatch) =>
+          liftListItem(this.schema.nodes.list_item)(state, dispatch),
+      }),
+      this.createSuggestFilterPlugin(),
+      this.createSynPlugin(),
+      this.createCommentsPlugin(),
+      this.createSuggestionsPlugin(),
+      searchHitPlugin,
+    ];
+    this.inputRulesAt = plugins.findIndex(p => p.spec.isInputRules);
+    this.inputRules = plugins[this.inputRulesAt] ?? null;
+    const state = EditorState.create({ schema: this.schema, doc, plugins: this.pluginsForMode(plugins) });
 
     // Create view
     this.view = new EditorView(this.editorEl, { state, dispatchTransaction: tr => this.dispatchToView(tr) });
@@ -424,12 +423,30 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     return this.menuPlugin;
   }
 
-  /** Rebuilds the menu bar when the mode changes, so the formatting items match it. */
+  /** The input rules plugin of exampleSetup, and its place in the plugin list. */
+  private inputRules: Plugin | null = null;
+
+  private inputRulesAt = -1;
+
+  /**
+   * `plugins` without the input rules while suggesting, with them otherwise.
+   * A rule ("- ", "# " at a line start) formats, which Suggesting mode
+   * refuses, and the refused rule would still swallow the typed space: the
+   * characters go in as text instead.
+   */
+  private pluginsForMode(plugins: readonly Plugin[]): Plugin[] {
+    const rest = plugins.filter(p => p !== this.inputRules);
+    if (!this.suggesting && this.inputRules) rest.splice(this.inputRulesAt, 0, this.inputRules);
+    return rest;
+  }
+
+  /** Rebuilds the menu bar and the input rules when the mode changes, so they match it. */
   private applyModeToMenu() {
     if (!this.view || !this.menuPlugin || this._menuSuggesting === this.suggesting) return;
     const old = this.menuPlugin;
     const menu = this.createMenuPlugin();
-    this.view.updateState(this.view.state.reconfigure({ plugins: this.view.state.plugins.map(p => (p === old ? menu : p)) }));
+    const plugins = this.pluginsForMode(this.view.state.plugins.map(p => (p === old ? menu : p)));
+    this.view.updateState(this.view.state.reconfigure({ plugins }));
   }
 
   /** Runs a SuggestHistory step in one synchronous slice change. */
@@ -472,19 +489,22 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     if (!change || !op) return;
     let edit: SuggestEdit | undefined;
     let caret: number | undefined;
-    this.writeOwnEdit(() => this.slice.change((state, eph) => {
-      const grammar = textEditorGrammar.changes(this.slice.myPubKey, state, eph);
-      edit = runSuggestOp(grammar, op);
-      // Backspace stays before the struck text; anything else goes past it,
-      // where the grammar already put my cursor.
-      caret = change.backspace ? edit.caretStart : edit.caretEnd;
-      if (caret !== edit.caretEnd) grammar.changeSelection(caret, 0);
-    }));
-    if (!edit) return;
-    // slice.change is synchronous, so docState already holds the edit.
-    this._suggestHistory.record(edit, get(this.slice.docState));
-    // After this dispatch: rebuild if body differs from the view (a delete), else repaint the new suggestion.
-    queueMicrotask(() => this.rebuildFromBody(caret));
+    try {
+      this.writeOwnEdit(() => this.slice.change((state, eph) => {
+        const grammar = textEditorGrammar.changes(this.slice.myPubKey, state, eph);
+        edit = runSuggestOp(grammar, op);
+        // Backspace stays before the struck text; anything else goes past it,
+        // where the grammar already put my cursor.
+        caret = change.backspace ? edit.caretStart : edit.caretEnd;
+        if (caret !== edit.caretEnd) grammar.changeSelection(caret, 0);
+      }));
+      // slice.change is synchronous, so docState already holds the edit.
+      if (edit) this._suggestHistory.record(edit, get(this.slice.docState));
+    } finally {
+      // After this dispatch: rebuild if body differs from the view (a delete,
+      // or an edit that threw), else repaint the new suggestion.
+      queueMicrotask(() => this.rebuildFromBody(caret));
+    }
   }
 
   /**
@@ -684,6 +704,18 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     // The old doc's lookups, for reading the transaction's range.
     const oldOffsets = this.offsets!;
     const newText = this.docToText(newDoc);
+    const newOffsets = this.offsets!;
+    try {
+      this.writeChange(oldState, oldText, oldOffsets, newText, transactions);
+    } finally {
+      // The controller's paint inside slice.change rebuilt the maps from
+      // view.state, which is still the old state: the caret that
+      // appendTransaction publishes next is a position in the new doc.
+      this.offsets = newOffsets;
+    }
+  }
+
+  private writeChange(oldState: EditorState, oldText: string, oldOffsets: PmOffsets, newText: string, transactions: readonly Transaction[]) {
 
     console.log('[syncDocumentToSyn] old:', oldText);
     console.log('[syncDocumentToSyn] new:', newText);
@@ -710,6 +742,9 @@ export class SynPmEditor extends LitElement implements CommentsHost {
       
       // Grammar methods mutate state, don't need to return anything
     }));
+    // Paint was skipped inside the dispatch, so decorations were only mapped:
+    // text typed into a struck range would still show struck.
+    queueMicrotask(() => this.comments.repaint());
   }
 
   private diffTexts(oldText: string, newText: string): Array<{type: 'insert' | 'delete', position: number, text?: string, length?: number}> {
@@ -815,80 +850,81 @@ export class SynPmEditor extends LitElement implements CommentsHost {
       return;
     }
     this.isUpdatingFromSyn = true;
+    // Cleared whatever throws below (a body the converters cannot handle):
+    // left set, appendTransaction would stop writing local edits to Syn.
+    try {
+      // Capture current cursor position in OLD document
+      const currentSelection = this.view.state.selection;
 
-    // Capture current cursor position in OLD document
-    const currentSelection = this.view.state.selection;
+      // Convert to markdown positions in OLD document
+      const oldMarkdownAnchor = this.proseMirrorPosToMarkdownPos(currentSelection.anchor);
+      const oldMarkdownHead = this.proseMirrorPosToMarkdownPos(currentSelection.head);
 
-    // Convert to markdown positions in OLD document
-    const oldMarkdownAnchor = this.proseMirrorPosToMarkdownPos(currentSelection.anchor);
-    const oldMarkdownHead = this.proseMirrorPosToMarkdownPos(currentSelection.head);
+      // Calculate text changes
+      const changes = this.diffTexts(currentText, stateText);
 
-    // Calculate text changes
-    const changes = this.diffTexts(currentText, stateText);
-
-    // Calculate how cursor positions should shift based on changes
-    const calculateShift = (oldPos: number): number => {
-      let shift = 0;
-      for (const change of changes) {
-        if (change.position < oldPos) {
-          if (change.type === 'insert') {
-            // Text inserted before cursor - shift forward
-            shift += change.text!.length;
-          } else if (change.type === 'delete') {
-            // Text deleted before cursor - shift backward
-            const deleteEnd = change.position + change.length!;
-            if (deleteEnd <= oldPos) {
-              // Entire deletion before cursor
-              shift -= change.length!;
-            } else {
-              // Deletion overlaps cursor - place cursor at deletion start
-              shift = change.position - oldPos;
+      // Calculate how cursor positions should shift based on changes
+      const calculateShift = (oldPos: number): number => {
+        let shift = 0;
+        for (const change of changes) {
+          if (change.position < oldPos) {
+            if (change.type === 'insert') {
+              // Text inserted before cursor - shift forward
+              shift += change.text!.length;
+            } else if (change.type === 'delete') {
+              // Text deleted before cursor - shift backward
+              const deleteEnd = change.position + change.length!;
+              if (deleteEnd <= oldPos) {
+                // Entire deletion before cursor
+                shift -= change.length!;
+              } else {
+                // Deletion overlaps cursor - place cursor at deletion start
+                shift = change.position - oldPos;
+              }
             }
           }
         }
-      }
-      return shift;
-    };
+        return shift;
+      };
 
-    // Apply shifts to markdown positions
-    const newMarkdownAnchor = caret ?? oldMarkdownAnchor + calculateShift(oldMarkdownAnchor);
-    const newMarkdownHead = caret ?? oldMarkdownHead + calculateShift(oldMarkdownHead);
+      // Apply shifts to markdown positions
+      const newMarkdownAnchor = caret ?? oldMarkdownAnchor + calculateShift(oldMarkdownAnchor);
+      const newMarkdownHead = caret ?? oldMarkdownHead + calculateShift(oldMarkdownHead);
 
-    // Build new document
-    const newDoc = this.createDocFromText(stateText);
+      // Build new document
+      const newDoc = this.createDocFromText(stateText);
 
-    // Replace entire document
-    const tr = this.view.state.tr.replaceWith(
-      0,
-      this.view.state.doc.content.size,
-      newDoc.content
-    );
+      // Replace entire document
+      const tr = this.view.state.tr.replaceWith(
+        0,
+        this.view.state.doc.content.size,
+        newDoc.content
+      );
 
-    // Mark this transaction as remote so plugin doesn't broadcast cursor position,
-    // and keep it out of the undo history: undo must never revert another person's edit.
-    tr.setMeta('remote', true);
-    tr.setMeta('addToHistory', false);
+      // Mark this transaction as remote so plugin doesn't broadcast cursor position,
+      // and keep it out of the undo history: undo must never revert another person's edit.
+      tr.setMeta('remote', true);
+      tr.setMeta('addToHistory', false);
 
-    // Convert adjusted markdown positions back to ProseMirror positions in the NEW document
-    const newOffsets = new PmOffsets(newDoc, docToMarkdown(newDoc));
-    const docSize = tr.doc.content.size;
-    const safeAnchor = Math.max(0, Math.min(newOffsets.toPos(newMarkdownAnchor), docSize));
-    const safeHead = Math.max(0, Math.min(newOffsets.toPos(newMarkdownHead), docSize));
+      // Convert adjusted markdown positions back to ProseMirror positions in the NEW document
+      const newOffsets = new PmOffsets(newDoc, docToMarkdown(newDoc));
+      const docSize = tr.doc.content.size;
+      const safeAnchor = Math.max(0, Math.min(newOffsets.toPos(newMarkdownAnchor), docSize));
+      const safeHead = Math.max(0, Math.min(newOffsets.toPos(newMarkdownHead), docSize));
 
-    try {
-      const $anchor = tr.doc.resolve(safeAnchor);
-      const $head = tr.doc.resolve(safeHead);
-      tr.setSelection(new TextSelection($anchor, $head));
-    } catch (e) {
-      // Selection might be invalid, fallback
       try {
-        tr.setSelection(TextSelection.near(tr.doc.resolve(safeAnchor)));
-      } catch (e2) {
-        // If that fails too, just let ProseMirror use default selection
+        const $anchor = tr.doc.resolve(safeAnchor);
+        const $head = tr.doc.resolve(safeHead);
+        tr.setSelection(new TextSelection($anchor, $head));
+      } catch (e) {
+        // Selection might be invalid, fallback
+        try {
+          tr.setSelection(TextSelection.near(tr.doc.resolve(safeAnchor)));
+        } catch (e2) {
+          // If that fails too, just let ProseMirror use default selection
+        }
       }
-    }
 
-    try {
       this.view.dispatch(tr);
     } finally {
       this.isUpdatingFromSyn = false;
