@@ -61,6 +61,24 @@ that stops a silent network fork. Deliberately starting a new DNA line means
 bumping `dnaVersion` in `ui/package.json`, updating `.happ-version`, and writing
 the new sha into `.happ-sha256`.
 
+## Suggesting mode
+
+This UI release adds Suggesting mode. It needs no DNA change, because
+suggestions are stored in each note's document. It ships as a UI-only release
+on the 0.9.0 line.
+
+A client older than this version shows pending suggestions as ordinary text,
+with no marking. Suggested additions look like normal text, and text suggested
+for deletion is still shown.
+
+The rich text editor's position mapping is now correct by one character.
+Comments created in the rich text editor before this version now highlight one
+character to the left. If people use old and new versions together, their
+cursors in rich text notes appear one character apart.
+
+The note index is rebuilt once after the update, because its stored format
+version changed.
+
 ## Each release: cut a webhapp
 
 1. Bump `version` in `ui/package.json` (must be higher than the installed
