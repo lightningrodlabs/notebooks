@@ -37,7 +37,7 @@ function ensureRecord(state: TextEditorState, me: string, id: string, quote: str
 }
 
 /** Deletes the record of each id that has no `suggest:` mark left. */
-function dropEmpty(state: TextEditorState, ids: Iterable<string>) {
+export function dropEmpty(state: TextEditorState, ids: Iterable<string>) {
   const live = new Set(Automerge.marks(state as any, BODY).map(m => idOfSuggestMark(m.name)));
   for (const id of ids) {
     if (!live.has(id) && state.comments && id in state.comments) delete state.comments[id];
@@ -195,6 +195,29 @@ function close(state: TextEditorState, id: string, outcome: 'accepted' | 'reject
   }
   rec.resolved = true;
   rec.outcome = outcome;
+}
+
+/**
+ * Removes the `del` mark of `id` from `[start, end)`; the text stays. Leaves
+ * the record for the caller to drop with dropEmpty. Returns false when no
+ * pending `del` of `id` was there.
+ */
+export function unmarkSuggestion(state: TextEditorState, id: string, start: number, end: number): boolean {
+  const name = suggestMarkName(id);
+  let hit = false;
+  for (const r of suggestionRanges(state)) {
+    const from = Math.max(r.start, start);
+    const to = Math.min(r.end, end);
+    if (r.id !== id || r.kind !== 'del' || from >= to) continue;
+    Automerge.unmark(state as any, BODY, { start: from, end: to, expand: 'none' }, name);
+    hit = true;
+  }
+  return hit;
+}
+
+/** True when `id` has a record that is no longer a pending suggestion, so it must not be reused. */
+export function isClosedSuggestion(state: TextEditorState, id: string): boolean {
+  return !!state.comments?.[id] && !pending(state, id);
 }
 
 export function acceptSuggestion(state: TextEditorState, id: string): void {
