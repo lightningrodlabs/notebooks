@@ -308,7 +308,7 @@ export class RichtextNote extends LitElement {
         return html`
           <diff-viewer
             .selectedCommitHash=${this._selectedCommitHash}
-            .currentState=${sessionValue[1]}
+            .currentState=${get(sessionValue[0].docState) ?? sessionValue[1]}
             style="flex: 1; height: 100%;"
           ></diff-viewer>
         `;
@@ -593,7 +593,7 @@ export class RichtextNote extends LitElement {
             collapsible
             .minPanelWidth=${360}
             .placeholder=${msg("Search this note")}
-            .sources=${[{ id: "note", title: "", text: textOf(state, 'original') }]}
+            .sources=${[{ id: "note", title: "", text: textOf(state) }]}
             .bounds=${() => this.getBoundingClientRect()}
             @search-pick=${(e: CustomEvent<SearchPick>) => {
               if (this._view === View.View) this._view = View.Both;
@@ -641,7 +641,7 @@ export class RichtextNote extends LitElement {
                   .showComments=${this._showComments}
                   @show-comments=${() => { this._showComments = true; }}
                 ></syn-pm-editor>
-                ` : html`<div class="markd opening-rich">${unsafeHTML(Marked.parse(stripFrontMatter(textOf(state, 'original'))))}</div>`}
+                ` : html`<div class="markd opening-rich">${unsafeHTML(Marked.parse(stripFrontMatter(textOf(state))))}</div>`}
 
               </div>
             </div>
@@ -727,7 +727,7 @@ export class RichtextNote extends LitElement {
     const state = session?.status === "complete" ? session.value?.[1] : undefined;
     if (state && state !== this._liveState) {
       this._liveState = state;
-      this.noteIndex?.setLive(encodeHashToBase64(this.documentStore.documentHash), state);
+      this.noteIndex?.setLive(encodeHashToBase64(this.documentStore.documentHash), state, textOf((session?.status === "complete" && session.value?.[0] ? get(session.value[0].docState) : undefined) ?? state, 'original'));
     }
   }
 

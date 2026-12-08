@@ -160,7 +160,7 @@ export class RenderedNote extends LitElement {
             <div class="flex-scrollable-container">
               <div class="flex-scrollable-y">
                 <div class="markd">
-                  ${unsafeHTML(Marked.parse(textOf(state, 'original')))}
+                  ${unsafeHTML(Marked.parse(textOf(this._doc.value.status === "complete" && this._doc.value.value ? this._doc.value.value : state, 'original')))}
                 </div>
               </div>
             </div>

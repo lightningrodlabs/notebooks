@@ -336,7 +336,7 @@ export class MarkdownNote extends LitElement {
         return html`
           <diff-viewer
             .selectedCommitHash=${this._selectedCommitHash}
-            .currentState=${sessionValue[1]}
+            .currentState=${get(sessionValue[0].docState) ?? sessionValue[1]}
             style="flex: 1; height: 100%;"
           ></diff-viewer>
         `;
@@ -594,6 +594,11 @@ export class MarkdownNote extends LitElement {
   }
 
 
+  /** The note without pending suggestions. The session's `state` is a plain snapshot with no marks, so read the live doc. */
+  private originalText(sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState> | undefined, state: TextEditorState): string {
+    return textOf(sessionStore ? get(sessionStore.docState) : state, 'original');
+  }
+
   /** Comment margin visibility: toggled from the toolbar, opened by the editor on a highlight click or a new comment. */
   @state()
   _showComments = false;
@@ -717,7 +722,7 @@ export class MarkdownNote extends LitElement {
             collapsible
             .minPanelWidth=${360}
             .placeholder=${msg("Search this note")}
-            .sources=${[{ id: "note", title: "", text: textOf(state, 'original') }]}
+            .sources=${[{ id: "note", title: "", text: textOf(state) }]}
             .bounds=${() => this.getBoundingClientRect()}
             @search-pick=${(e: CustomEvent<SearchPick>) => {
               if (this._view === View.View) this.updateView(View.Both);
@@ -766,7 +771,7 @@ export class MarkdownNote extends LitElement {
                     this.updateEditorHistoryState(event);
                   }}
                 ></syn-md-editor>
-                ` : html`<pre class="opening-source">${textOf(state, 'original')}</pre>`}
+                ` : html`<pre class="opening-source">${textOf(state)}</pre>`}
               </div>
             </div>
           </div>
@@ -792,7 +797,7 @@ export class MarkdownNote extends LitElement {
                 <div style="margin: 8px">
                   <sl-card style="width: 100%">
                   <div class="markd preview">
-                    ${unsafeHTML(Marked.parse(textOf(state, 'original')))}
+                    ${unsafeHTML(Marked.parse(this.originalText(sessionStore, state)))}
                   </div>
                   </sl-card>
                 </div>
@@ -880,7 +885,7 @@ export class MarkdownNote extends LitElement {
     const state = session?.status === "complete" ? session.value?.[1] : undefined;
     if (state && state !== this._liveState) {
       this._liveState = state;
-      this.noteIndex?.setLive(encodeHashToBase64(this.documentStore.documentHash), state);
+      this.noteIndex?.setLive(encodeHashToBase64(this.documentStore.documentHash), state, this.originalText(session?.status === "complete" ? session.value?.[0] : undefined, state));
     }
   }
 

@@ -4,6 +4,7 @@ import { AppClient, decodeHashFromBase64, encodeHashToBase64 } from "@holochain/
 import { freeDoc } from "@holochain-syn/core";
 import { NoteDoc, NoteIndexBackend, RawHead } from "./note-index";
 import { NoteMeta } from "./types";
+import { textOf } from "./text";
 
 /** Holochain timestamps are microseconds. */
 const ms = (micros: number | bigint) => Math.floor(Number(micros) / 1000);
@@ -58,7 +59,7 @@ export class ZomeNoteBackend implements NoteIndexBackend {
       "get_note_states",
       requests.map((r) => ({ document_hash: decodeHashFromBase64(r.hash), tip: r.tip ? decodeHashFromBase64(r.tip) : null })),
     );
-    const out: Array<{ hash: string; tip: string | null; state: any }> = [];
+    const out: Array<{ hash: string; tip: string | null; state: any; originalText: string }> = [];
     for (const s of states) {
       const hash = encodeHashToBase64(s.document_hash);
       let doc: Automerge.Doc<any> | undefined;
@@ -67,7 +68,7 @@ export class ZomeNoteBackend implements NoteIndexBackend {
         // the saved doc itself. Read-only, so no save/load round trip.
         doc = Automerge.load<any>(s.base_is_initial ? (decode(s.base) as Uint8Array) : s.base);
         for (const delta of s.deltas) doc = Automerge.loadIncremental(doc, delta);
-        out.push({ hash, tip: s.tip ? encodeHashToBase64(s.tip) : null, state: Automerge.toJS(doc) });
+        out.push({ hash, tip: s.tip ? encodeHashToBase64(s.tip) : null, state: Automerge.toJS(doc), originalText: textOf(doc, 'original') });
       } catch (e) {
         console.warn("notebooks: could not read the state of note", hash, e);
       } finally {

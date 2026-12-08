@@ -320,3 +320,11 @@ describe('deriveNote with a pending suggestion', () => {
     expect(entryDisplayTitle(entry)).toBe('Old');
   });
 });
+
+describe('deriveNote with a plain state', () => {
+  it('titles from the given original text, not the raw body', () => {
+    const derived = deriveNote({ body: '# Old New\ntext' }, '# Old\ntext');
+    expect(derived.text).toBe('# Old New\ntext');
+    expect(derived.title).toBe('Old');
+  });
+});

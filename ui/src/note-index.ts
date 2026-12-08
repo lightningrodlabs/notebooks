@@ -32,10 +32,11 @@ export interface NoteDerived {
 export const DERIVE_VERSION = 2;
 
 /** The one place a note's state is turned into indexed fields. */
-export function deriveNote(state: { body?: string; tags?: unknown; comments?: Record<string, Comment> } | undefined): NoteDerived {
+/** `originalText` is the text without pending suggestions, for a state that is a plain object with no marks. */
+export function deriveNote(state: { body?: string; tags?: unknown; comments?: Record<string, Comment> } | undefined, originalText?: string): NoteDerived {
   return {
     text: textOf(state),
-    title: displayTitleOf(textOf(state, 'original'), ''),
+    title: displayTitleOf(originalText ?? textOf(state, 'original'), ''),
     tags: tagsOf(state),
     comments: Object.values(state?.comments ?? {}),
   };
@@ -130,8 +131,8 @@ export interface NoteIndexBackend {
   listHeads(): Promise<RawHead[]>;
   /** Documents not held locally yet are left out. */
   getDocuments(hashes: string[]): Promise<Array<NoteDoc & { hash: string }>>;
-  /** The state at each tip, as a plain object. Unresolvable ones are left out. */
-  getStates(requests: Array<{ hash: string; tip: string | null }>): Promise<Array<{ hash: string; tip: string | null; state: any }>>;
+  /** The state at each tip, as a plain object with no marks, and the text without pending suggestions. Unresolvable ones are left out. */
+  getStates(requests: Array<{ hash: string; tip: string | null }>): Promise<Array<{ hash: string; tip: string | null; state: any; originalText?: string }>>;
 }
 
 export interface NoteIndexStorage {
@@ -245,8 +246,8 @@ export class NoteIndex {
   }
 
   /** The current state of a note that is open in a session. */
-  setLive(hash: string, state: Parameters<typeof deriveNote>[0]) {
-    this.live.set(hash, deriveNote(state));
+  setLive(hash: string, state: Parameters<typeof deriveNote>[0], originalText?: string) {
+    this.live.set(hash, deriveNote(state, originalText));
     this.notify([hash]);
   }
 
@@ -432,12 +433,12 @@ export class NoteIndex {
       if (this.paused || this.stopped) break;
       const states = await this.backend.getStates(batch.map((e) => ({ hash: e.hash, tip: e.tip })));
       const derived: string[] = [];
-      for (const { hash, tip, state } of states) {
+      for (const { hash, tip, state, originalText } of states) {
         const entry = this.entries.get(hash);
         // The tip may have moved while this batch was in flight: keep the
         // result only if it is still the tip that was asked for.
         if (entry && entry.tip === tip) {
-          entry.derived = deriveNote(state);
+          entry.derived = deriveNote(state, originalText);
           entry.derivedFrom = derivedKey(tip);
           derived.push(hash);
           this.derivedCount += 1;
