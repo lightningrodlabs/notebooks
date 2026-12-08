@@ -510,8 +510,9 @@ export class RichtextNote extends LitElement {
   _showComments = false;
 
   private commentCount(sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState> | undefined, state: TextEditorState): number {
-    // Open comments only: resolved ones are done and should not ask for attention.
-    return countComments(sessionStore ? get(sessionStore.docState)?.comments : state.comments).open;
+    // Open comments and pending suggestions: resolved ones are done and should not ask for attention.
+    const counts = countComments(sessionStore ? get(sessionStore.docState)?.comments : state.comments);
+    return counts.open + counts.suggestions;
   }
 
   renderCommentsToggle(sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState> | undefined, state: TextEditorState) {

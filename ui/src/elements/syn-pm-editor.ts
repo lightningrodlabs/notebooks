@@ -1,12 +1,12 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
-import { SliceStore } from '@holochain-syn/core';
+import { getFolkColors, SliceStore } from '@holochain-syn/core';
 import {
   AgentPubKey,
   decodeHashFromBase64,
   encodeHashToBase64,
 } from '@holochain/client';
-import { derived, StoreSubscriber } from '@holochain-open-dev/stores';
+import { derived, get, StoreSubscriber } from '@holochain-open-dev/stores';
 import { consume } from '@lit/context';
 import { ProfilesStore, profilesStoreContext } from '@holochain-open-dev/profiles';
 import { toPromise } from '@holochain-open-dev/stores';
@@ -39,6 +39,7 @@ import { findHits, Reveal } from '../search.js';
 import { CommentsController, CommentsHost } from '../comments/controller.js';
 import { Segment } from '../comments/ranges.js';
 import { SuggestionRange } from '../suggestions/ranges.js';
+import { SuggestDecoSpec, suggestDecorationSpecs } from '../suggestions/pm-decorations.js';
 import { placeAddButton } from '../comments/add-button.js';
 import { commentStyles } from '../comments/styles.js';
 import './comment-margin.js';
@@ -47,6 +48,7 @@ import { commentMarginTemplate } from '../comments/margin-template.js';
 import { Person } from '../comments/people.js';
 
 const commentsKey = new PluginKey<DecorationSet>('nb-comments');
+const suggestKey = new PluginKey<DecorationSet>('nb-suggestions');
 /** The revealed search hit: set by a transaction carrying [from, to], cleared by the next selection the user makes. */
 const searchHitKey = new PluginKey<DecorationSet>('nb-search-hit');
 
@@ -86,6 +88,26 @@ function buildCommentDecorations(doc: PMNode, meta: CommentsMeta): DecorationSet
     }
   }
   return DecorationSet.create(doc, decos);
+}
+
+function buildSuggestDecorations(doc: PMNode, specs: SuggestDecoSpec[]): DecorationSet {
+  return DecorationSet.create(
+    doc,
+    specs.map(s => {
+      if (s.type === 'inline') return Decoration.inline(s.from, s.to, { class: s.class, style: s.style });
+      return Decoration.widget(
+        s.pos,
+        () => {
+          const el = document.createElement('span');
+          el.className = s.class;
+          el.setAttribute('style', s.style);
+          el.textContent = '¶';
+          return el;
+        },
+        { side: -1 },
+      );
+    }),
+  );
 }
 
 /**
@@ -321,6 +343,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
         }),
         this.createSynPlugin(),
         this.createCommentsPlugin(),
+        this.createSuggestionsPlugin(),
         searchHitPlugin,
       ],
     });
@@ -1017,14 +1040,51 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     });
   }
 
+  /** Pending suggestions, painted as decorations. Each paint replaces the whole set. */
+  private createSuggestionsPlugin(): Plugin<DecorationSet> {
+    return new Plugin<DecorationSet>({
+      key: suggestKey,
+      state: {
+        init: () => DecorationSet.empty,
+        apply(tr, prev) {
+          const specs = tr.getMeta(suggestKey) as SuggestDecoSpec[] | undefined;
+          if (specs) return buildSuggestDecorations(tr.doc, specs);
+          if (tr.docChanged) return prev.map(tr.mapping, tr.doc);
+          return prev;
+        },
+      },
+      props: {
+        decorations(state) {
+          return suggestKey.getState(state) ?? DecorationSet.empty;
+        },
+      },
+    });
+  }
+
   /** Markdown offset → ProseMirror position against the maps `docToText` last built. */
   private offsetToPm(offset: number): number {
     const pm = this.markdownPosToProseMirrorPos(offset);
     return Math.max(0, Math.min(pm, this.view ? this.view.state.doc.content.size : 0));
   }
 
-  /** Painted in a later task. */
-  paintSuggestions(_ranges: SuggestionRange[], _activeId: string | null) {}
+  paintSuggestions(ranges: SuggestionRange[], activeId: string | null) {
+    if (!this.view) return;
+    // Same guard as `paint`: the position map only describes the doc it was
+    // built from. Read the store, which a change updates at once; the sync
+    // subscriber repaints once it has replaced the doc.
+    const shown = this.docToText(this.view.state.doc);
+    const synDoc = this.slice ? get(this.slice.docState) : undefined;
+    const body = synDoc ? textOf(synDoc) : undefined;
+    if (body === undefined || shown !== body) return;
+    const colorOf = (author: string) => {
+      const { r, g, b } = getFolkColors(author);
+      return `rgb(${r},${g},${b})`;
+    };
+    const specs = suggestDecorationSpecs(
+      ranges, activeId, body, o => this.offsetToPm(o), this.view.state.doc.content.size, colorOf,
+    );
+    this.view.dispatch(this.view.state.tr.setMeta(suggestKey, specs).setMeta('remote', true));
+  }
 
   paint(segs: Segment[], activeId: string | null) {
     if (!this.view) return;
