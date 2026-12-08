@@ -492,16 +492,16 @@ function buildPositionMaps(doc: PMNode, markdown: string): Maps {
       markdownIndex += prefix.length; // Skip "# " or "## " etc.
       
       mapTextContent(maps, node, nodeStart + 1, markdown, markdownIndex);
-      markdownIndex += node.textContent.length;
+      markdownIndex = lineEnd(markdown, markdownIndex);
       
     } else if (node.type.name === 'blockquote') {
-      markdownIndex += 2; // Skip "> "
-      
-      // Blockquote contains a paragraph, so we need to go deeper
-      node.forEach((child, childOffset) => {
+      // Each paragraph is a line of its own: "> text"
+      node.forEach((child, childOffset, index) => {
         if (child.type.name === 'paragraph') {
+          if (index > 0 && markdown[markdownIndex] === '\n') markdownIndex += 1;
+          markdownIndex += 2; // Skip "> "
           mapTextContent(maps, child, nodeStart + childOffset + 2, markdown, markdownIndex);
-          markdownIndex += child.textContent.length;
+          markdownIndex = lineEnd(markdown, markdownIndex);
         }
       });
       
@@ -517,7 +517,7 @@ function buildPositionMaps(doc: PMNode, markdown: string): Maps {
               // +1 for bullet_list open, +1 for list_item open, +1 for paragraph open
               const pmPos = nodeStart + listItemOffset + childOffset + 3;
               mapTextContent(maps, child, pmPos, markdown, markdownIndex);
-              markdownIndex += child.textContent.length;
+              markdownIndex = lineEnd(markdown, markdownIndex);
             }
           });
           
@@ -541,7 +541,7 @@ function buildPositionMaps(doc: PMNode, markdown: string): Maps {
             if (child.type.name === 'paragraph') {
               const pmPos = nodeStart + listItemOffset + childOffset + 3;
               mapTextContent(maps, child, pmPos, markdown, markdownIndex);
-              markdownIndex += child.textContent.length;
+              markdownIndex = lineEnd(markdown, markdownIndex);
             }
           });
           
@@ -574,6 +574,12 @@ function buildPositionMaps(doc: PMNode, markdown: string): Maps {
   });
 
   return maps;
+}
+
+/** Where the line holding `from` ends: its newline, or the end of the text. Markup makes a line longer than its text. */
+function lineEnd(markdown: string, from: number): number {
+  const at = markdown.indexOf('\n', from);
+  return at === -1 ? markdown.length : at;
 }
 
 function mapTextContent(maps: Maps, node: PMNode, pmStart: number, markdown: string, mdStart: number) {

@@ -54,6 +54,24 @@ describe('position maps', () => {
   it('skip a kept bullet marker', () => {
     expect(docToMarkdown(markdownToDoc('* x')).mdToPm.get(2)).toBe(3);
   });
+
+  /** Each character of `text` that maps, as [character, the text at its position]. */
+  const mapped = (text: string) => {
+    const doc = markdownToDoc(text);
+    return [...docToMarkdown(doc).mdToPm].map(([md, pm]) => [text[md], doc.textBetween(pm, pm + 1)]);
+  };
+
+  it.each([
+    ['> a\n> b', 'ab'],
+    ['- **a**\n- b', 'ab'],
+    ['1. `a`\n2. b', 'ab'],
+    ['# h\n**a**\nb', 'hab'],
+    ['> [a](u)\n> b', 'ab'],
+  ])('map every line of %j', (text, chars) => {
+    const pairs = mapped(text);
+    expect(pairs.map(([md]) => md).join('')).toBe(chars);
+    for (const [md, pm] of pairs) expect(pm).toBe(md);
+  });
 });
 
 /** Every note body in the export fixtures; each export version stores it differently. */

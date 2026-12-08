@@ -72,6 +72,7 @@ import {
   TextEditorState,
 } from "../grammar";
 import { stripFrontMatter, textOf } from "../text";
+import { roundTrips } from "../pm-markdown";
 import { tagsOf } from "../tags";
 import { NoteIndex, noteIndexContext } from "../note-index";
 import "./note-tags.js";
@@ -515,6 +516,46 @@ export class RichtextNote extends LitElement {
     return counts.open + counts.suggestions;
   }
 
+  /** Suggesting mode in the editor: local to this note view, never stored in the document. */
+  @state()
+  _suggesting = false;
+
+  /**
+   * Whether the note's markdown comes back unchanged through the rich text
+   * editor. Suggesting needs it: the editor's diff would otherwise suggest
+   * rewrites of text nobody touched. A collaborator can change it at any time.
+   */
+  @state()
+  _roundTrips = true;
+
+  private _checkedBody: string | undefined;
+
+  private checkRoundTrip(sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState>) {
+    const doc = get(sessionStore.docState);
+    if (!doc) return;
+    const body = textOf(doc);
+    if (body === this._checkedBody) return;
+    this._checkedBody = body;
+    // The diff runs on the raw body; the original is what the note says without pending suggestions.
+    this._roundTrips = roundTrips(body) && roundTrips(textOf(doc, "original"));
+    if (!this._roundTrips) this._suggesting = false;
+  }
+
+  renderModeSwitch() {
+    return html`<sl-button-group label=${msg("Editing mode")} style="margin-left: 8px;">
+      <sl-button size="small" class="nb-mode-editing"
+        variant=${this._suggesting ? "default" : "primary"}
+        @click=${() => { this._suggesting = false; }}
+      >${msg("Editing")}</sl-button>
+      <sl-button size="small" class="nb-mode-suggesting"
+        variant=${this._suggesting ? "primary" : "default"}
+        ?disabled=${!this._roundTrips}
+        title=${this._roundTrips ? "" : msg("This note has markdown that the rich text editor rewrites. Use the markdown editor to suggest.")}
+        @click=${() => { this._suggesting = true; }}
+      >${msg("Suggesting")}</sl-button>
+    </sl-button-group>`;
+  }
+
   renderCommentsToggle(sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState> | undefined, state: TextEditorState) {
     const n = this.commentCount(sessionStore, state);
     return html`<sl-button
@@ -624,6 +665,7 @@ export class RichtextNote extends LitElement {
             <sl-icon slot="prefix" .src=${wrapPathInSvg(mdiSourceBranch)}></sl-icon>
             ${this._workspaceName}
           </sl-button>
+          ${this._view !== View.View ? this.renderModeSwitch() : ""}
           ${this.renderCommentsToggle(sessionStore, state)}
           <slot name="toolbar-action"></slot>
         </div>
@@ -640,6 +682,7 @@ export class RichtextNote extends LitElement {
                 .slice=${sessionStore}
                   .reveal=${this.reveal}
                   .showComments=${this._showComments}
+                  .suggesting=${this._suggesting}
                   @show-comments=${() => { this._showComments = true; }}
                 ></syn-pm-editor>
                 ` : html`<div class="markd opening-rich">${unsafeHTML(Marked.parse(stripFrontMatter(textOf(state))))}</div>`}
@@ -726,6 +769,7 @@ export class RichtextNote extends LitElement {
     // The store subscriber has no value yet on the first update.
     const session = this._session?.value;
     const state = session?.status === "complete" ? session.value?.[1] : undefined;
+    if (session?.status === "complete" && session.value?.[0]) this.checkRoundTrip(session.value[0]);
     if (state && state !== this._liveState) {
       this._liveState = state;
       this.noteIndex?.setLive(encodeHashToBase64(this.documentStore.documentHash), state, textOf((session?.status === "complete" && session.value?.[0] ? get(session.value[0].docState) : undefined) ?? state, 'original'));

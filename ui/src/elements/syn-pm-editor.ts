@@ -19,12 +19,13 @@ import './agent-cursor.js';
 
 // ProseMirror imports
 import { EditorView, Decoration, DecorationSet } from 'prosemirror-view';
-import { EditorState, Plugin, PluginKey, TextSelection } from 'prosemirror-state';
+import { Command, EditorState, Plugin, PluginKey, TextSelection, Transaction } from 'prosemirror-state';
 import { Schema, Node as PMNode } from 'prosemirror-model';
 import { sinkListItem, liftListItem } from 'prosemirror-schema-list';
 import { history, undo, redo } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
 import { exampleSetup } from 'prosemirror-example-setup';
+import { menuBar } from 'prosemirror-menu';
 
 import {
   AgentSelection,
@@ -35,11 +36,17 @@ import {
 import { cursorToPosition } from '../utils.js';
 import { textOf } from '../text.js';
 import { docToMarkdown, markdownToDoc, richTextSchema } from '../pm-markdown.js';
+import { PmOffsets } from '../pm-offsets.js';
+import { editorMenu } from '../pm-menu.js';
 import { findHits, Reveal } from '../search.js';
 import { CommentsController, CommentsHost } from '../comments/controller.js';
 import { Segment } from '../comments/ranges.js';
 import { SuggestionRange } from '../suggestions/ranges.js';
 import { SuggestDecoSpec, suggestDecorationSpecs } from '../suggestions/pm-decorations.js';
+import { SuggestHistory } from '../suggestions/history.js';
+import { caretAfterSuggest, runSuggestOp, suggestOpFor } from '../suggestions/editor-change.js';
+import { changesOnlyText } from '../suggestions/pm-transaction.js';
+import type { SuggestEdit } from '../suggestions/ops.js';
 import { placeAddButton } from '../comments/add-button.js';
 import { commentStyles } from '../comments/styles.js';
 import './comment-margin.js';
@@ -181,6 +188,25 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     return profile?.entry.nickname;
   };
 
+  /**
+   * Suggesting mode: text changes become suggestions and formatting is
+   * refused. The note shell owns the mode. Each mode keeps its own undo
+   * stack, and undo acts on the current mode's.
+   */
+  @property({ type: Boolean })
+  suggesting = false;
+
+  /** Undo and redo of the edits made in Suggesting mode. */
+  private _suggestHistory = new SuggestHistory();
+
+  /** True while this editor's own edit is written to Syn, from inside a dispatch. */
+  private _ownEdit = false;
+
+  /** The menu bar plugin, and the mode it was built for. */
+  private menuPlugin: Plugin | null = null;
+
+  private _menuSuggesting = false;
+
   /** Whether the margin is shown; the note shell owns it and listens for `show-comments`. */
   @property({ type: Boolean })
   showComments = false;
@@ -258,10 +284,8 @@ export class SynPmEditor extends LitElement implements CommentsHost {
   // Cache for the last state text to avoid unnecessary rebuilds
   private lastStateText: string = '';
 
-  // Cache for position mapping between ProseMirror and markdown
-  private pmToMarkdownMap: Map<number, number> = new Map();
-
-  private markdownToPmMap: Map<number, number> = new Map();
+  // Position lookups between ProseMirror and markdown, for the doc `docToText` last serialized
+  private offsets: PmOffsets | null = null;
 
   @state()
   private _ctrlPressCount = 0;
@@ -319,10 +343,15 @@ export class SynPmEditor extends LitElement implements CommentsHost {
       schema: this.schema,
       doc,
       plugins: [
-        ...exampleSetup({ schema: this.schema }),
+        // Before exampleSetup, whose keymap binds the same keys to prosemirror-history.
         keymap({
-          'Mod-z': undo,
-          'Mod-y': redo,
+          'Mod-z': this.undoCommand,
+          'Shift-Mod-z': this.redoCommand,
+          'Mod-y': this.redoCommand,
+        }),
+        ...exampleSetup({ schema: this.schema, menuBar: false }),
+        this.createMenuPlugin(),
+        keymap({
           'Tab': (state, dispatch) => {
             // Try to sink list item first
             if (sinkListItem(this.schema.nodes.list_item)(state, dispatch)) return true;
@@ -333,6 +362,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
           'Shift-Tab': (state, dispatch) =>
             liftListItem(this.schema.nodes.list_item)(state, dispatch),
         }),
+        this.createSuggestFilterPlugin(),
         this.createSynPlugin(),
         this.createCommentsPlugin(),
         this.createSuggestionsPlugin(),
@@ -341,7 +371,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     });
 
     // Create view
-    this.view = new EditorView(this.editorEl, { state });
+    this.view = new EditorView(this.editorEl, { state, dispatchTransaction: tr => this.dispatchToView(tr) });
 
     // Subscribe to Syn changes
     this.subscribeToSynChanges();
@@ -364,10 +394,113 @@ export class SynPmEditor extends LitElement implements CommentsHost {
 
   /** Serializes `doc` and keeps its position maps for the offset lookups below. */
   private docToText(doc: PMNode): string {
-    const { markdown, pmToMd, mdToPm } = docToMarkdown(doc);
-    this.pmToMarkdownMap = pmToMd;
-    this.markdownToPmMap = mdToPm;
-    return markdown;
+    const serialized = docToMarkdown(doc);
+    this.offsets = new PmOffsets(doc, serialized);
+    return serialized.markdown;
+  }
+
+  // ---- Suggesting mode ----
+
+  private dispatchToView(tr: Transaction) {
+    if (!this.view) return;
+    // An edit in Suggesting mode belongs to the suggestion history, not the Editing one.
+    if (this.suggesting && tr.docChanged && !tr.getMeta('remote')) tr.setMeta('addToHistory', false);
+    this.view.updateState(this.view.state.apply(tr));
+  }
+
+  /** In Suggesting mode, refuses formatting; text changes, selection, rebuilds and paints pass. */
+  private createSuggestFilterPlugin(): Plugin {
+    return new Plugin({
+      filterTransaction: tr => !this.suggesting || !!tr.getMeta('remote') || changesOnlyText(tr),
+    });
+  }
+
+  private createMenuPlugin(): Plugin {
+    this._menuSuggesting = this.suggesting;
+    this.menuPlugin = menuBar({
+      floating: true,
+      content: editorMenu(this.schema, { undo: this.undoCommand, redo: this.redoCommand }, !this.suggesting),
+    });
+    return this.menuPlugin;
+  }
+
+  /** Rebuilds the menu bar when the mode changes, so the formatting items match it. */
+  private applyModeToMenu() {
+    if (!this.view || !this.menuPlugin || this._menuSuggesting === this.suggesting) return;
+    const old = this.menuPlugin;
+    const menu = this.createMenuPlugin();
+    this.view.updateState(this.view.state.reconfigure({ plugins: this.view.state.plugins.map(p => (p === old ? menu : p)) }));
+  }
+
+  /** Runs a SuggestHistory step in one synchronous slice change. */
+  private suggestHistoryChange = (fn: (state: TextEditorState, me: string) => void) => {
+    const me = encodeHashToBase64(this.slice.myPubKey);
+    this.slice.change(state => fn(state, me));
+  };
+
+  private undoCommand: Command = (state, dispatch) => this.historyCommand(state, dispatch, 'undo');
+
+  private redoCommand: Command = (state, dispatch) => this.historyCommand(state, dispatch, 'redo');
+
+  /** Undo or redo on the current mode's stack; in Suggesting mode the key is always taken. */
+  private historyCommand(state: EditorState, dispatch: ((tr: Transaction) => void) | undefined, which: 'undo' | 'redo'): boolean {
+    if (!this.suggesting) {
+      const done = (which === 'undo' ? undo : redo)(state, dispatch);
+      if (done && dispatch) this.rebuildFromBody();
+      return done;
+    }
+    const h = this._suggestHistory;
+    if (!dispatch) return which === 'undo' ? h.canUndo : h.canRedo;
+    if (which === 'undo' ? h.undo(this.suggestHistoryChange) : h.redo(this.suggestHistoryChange)) this.rebuildFromBody();
+    return true;
+  }
+
+  /**
+   * An edit in Suggesting mode: the diff between the two serializations
+   * becomes one suggestion operation, recorded for undo. A delete leaves its
+   * text in body, so the view is rebuilt from body once this dispatch is done.
+   */
+  private suggestChange(oldText: string, newText: string, selection: { anchor: number; head: number }) {
+    // The diff's offsets are body offsets only while the view shows body. A
+    // second edit before the rebuild below has run would land elsewhere:
+    // drop it and show body again.
+    if (oldText !== textOf(get(this.slice.docState))) {
+      queueMicrotask(() => this.rebuildFromBody());
+      return;
+    }
+    const changes = this.diffTexts(oldText, newText);
+    const from = changes[0].position;
+    const to = from + (changes.find(c => c.type === 'delete')?.length ?? 0);
+    const op = suggestOpFor(from, to, changes.find(c => c.type === 'insert')?.text ?? '');
+    if (!op) return;
+    let edit: SuggestEdit | undefined;
+    let caret: number | undefined;
+    this.writeOwnEdit(() => this.slice.change((state, eph) => {
+      const grammar = textEditorGrammar.changes(this.slice.myPubKey, state, eph);
+      edit = runSuggestOp(grammar, op);
+      // The grammar put my cursor at caretEnd.
+      caret = caretAfterSuggest(edit, selection, { from, to });
+      if (caret !== edit.caretEnd) grammar.changeSelection(caret, 0);
+    }));
+    if (!edit) return;
+    // slice.change is synchronous, so docState already holds the edit.
+    this._suggestHistory.record(edit, get(this.slice.docState));
+    // After this dispatch: rebuild if body differs from the view (a delete), else repaint the new suggestion.
+    queueMicrotask(() => this.rebuildFromBody(caret));
+  }
+
+  /**
+   * Writes this editor's own edit to Syn. The state subscriber must not
+   * rebuild the view meanwhile: it runs inside the dispatch, where the view
+   * still holds the state before the edit.
+   */
+  private writeOwnEdit(write: () => void) {
+    this._ownEdit = true;
+    try {
+      write();
+    } finally {
+      this._ownEdit = false;
+    }
   }
 
   // ---- comments (CommentsHost) ----
@@ -504,6 +637,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
 
   updated(changed: Map<string | number | symbol, unknown>) {
     if (changed.has('slice') && this.view) this.subscribeToSynChanges();
+    if (changed.has('suggesting')) this.applyModeToMenu();
     this.applyReveal();
     if (this._pendingFocus && this.marginEl) {
       this.marginEl.focusCard(this._pendingFocus);
@@ -528,15 +662,16 @@ export class SynPmEditor extends LitElement implements CommentsHost {
 
         const docChanged = transactions.some(tr => tr.docChanged);
         if (docChanged) {
-          self.syncDocumentToSyn(oldState.doc, newState.doc);
+          self.syncDocumentToSyn(oldState, newState.doc);
         }
 
         // Sync selection changes
         const selectionChanged = transactions.some(tr => tr.selectionSet);
         const isRemote = transactions.some(tr => tr.getMeta('remote'));
-        
-        // Only broadcast cursor position if it's a user-initiated change, not a remote adjustment
-        if ((selectionChanged || docChanged) && !isRemote) {
+
+        // Only broadcast cursor position if it's a user-initiated change, not a remote adjustment.
+        // A suggestion edit has already put my cursor where the caret goes.
+        if ((selectionChanged || docChanged) && !isRemote && !(docChanged && self.suggesting)) {
           const { from, to } = newState.selection;
           self.onSelectionChanged([{ from, to }]);
         }
@@ -546,8 +681,13 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     });
   }
 
-  private syncDocumentToSyn(oldDoc: PMNode, newDoc: PMNode) {
-    const oldText = this.docToText(oldDoc);
+  private syncDocumentToSyn(oldState: EditorState, newDoc: PMNode) {
+    const oldText = this.docToText(oldState.doc);
+    // The caret before the edit, read against the old doc's maps.
+    const selection = {
+      anchor: this.proseMirrorPosToMarkdownPos(oldState.selection.anchor),
+      head: this.proseMirrorPosToMarkdownPos(oldState.selection.head),
+    };
     const newText = this.docToText(newDoc);
 
     console.log('[syncDocumentToSyn] old:', oldText);
@@ -555,11 +695,16 @@ export class SynPmEditor extends LitElement implements CommentsHost {
 
     if (oldText === newText) return;
 
+    if (this.suggesting) {
+      this.suggestChange(oldText, newText, selection);
+      return;
+    }
+
     const changes = this.diffTexts(oldText, newText);
-    
-    this.slice.change((state, eph) => {
+
+    this.writeOwnEdit(() => this.slice.change((state, eph) => {
       const grammar = textEditorGrammar.changes(this.slice.myPubKey, state, eph);
-      
+
       for (const change of changes) {
         if (change.type === 'delete') {
           grammar.delete(change.position, change.length!);
@@ -569,7 +714,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
       }
       
       // Grammar methods mutate state, don't need to return anything
-    });
+    }));
   }
 
   private diffTexts(oldText: string, newText: string): Array<{type: 'insert' | 'delete', position: number, text?: string, length?: number}> {
@@ -613,6 +758,8 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     for (const u of this._sliceUnsubs) u();
     this._sliceUnsubs = [];
     this.lastStateText = '';
+    // Its steps hold cursors into the previous note; none of them may be replayed here.
+    this._suggestHistory.clear();
     if (rebinding && this.view) {
       // A fresh state drops the previous note's undo history; the plugins are reused.
       this.view.updateState(EditorState.create({ schema: this.schema, doc: this.view.state.doc, plugins: this.view.state.plugins }));
@@ -643,105 +790,116 @@ export class SynPmEditor extends LitElement implements CommentsHost {
       if (!this.view) return;
 
       const stateText = textOf(state);
-      
+
       // Only rebuild if the text actually changed
       if (stateText === this.lastStateText) {
         return; // Text hasn't changed, don't rebuild
       }
-      
-      this.lastStateText = stateText;
-      const currentText = this.docToText(this.view.state.doc);
 
-      if (stateText !== currentText && !this.isUpdatingFromSyn) {
-        // console.log('Updating editor from Syn - text changed');
-        this.isUpdatingFromSyn = true;
-          
-          // Capture current cursor position in OLD document
-          const currentSelection = this.view.state.selection;
-          const currentPmAnchor = currentSelection.anchor;
-          const currentPmHead = currentSelection.head;
-          
-          // Convert to markdown positions in OLD document
-          const oldMarkdownAnchor = this.proseMirrorPosToMarkdownPos(currentPmAnchor);
-          const oldMarkdownHead = this.proseMirrorPosToMarkdownPos(currentPmHead);
-          
-          // Calculate text changes
-          const changes = this.diffTexts(currentText, stateText);
-          
-          // Calculate how cursor positions should shift based on changes
-          const calculateShift = (oldPos: number): number => {
-            let shift = 0;
-            for (const change of changes) {
-              if (change.position < oldPos) {
-                if (change.type === 'insert') {
-                  // Text inserted before cursor - shift forward
-                  shift += change.text!.length;
-                } else if (change.type === 'delete') {
-                  // Text deleted before cursor - shift backward
-                  const deleteEnd = change.position + change.length!;
-                  if (deleteEnd <= oldPos) {
-                    // Entire deletion before cursor
-                    shift -= change.length!;
-                  } else {
-                    // Deletion overlaps cursor - place cursor at deletion start
-                    shift = change.position - oldPos;
-                  }
-                }
-              }
-            }
-            return shift;
-          };
-          
-          // Apply shifts to markdown positions
-          const newMarkdownAnchor = oldMarkdownAnchor + calculateShift(oldMarkdownAnchor);
-          const newMarkdownHead = oldMarkdownHead + calculateShift(oldMarkdownHead);
-          
-          // Build new document
-          const newDoc = this.createDocFromText(stateText);
-          
-          // Replace entire document
-          const tr = this.view.state.tr.replaceWith(
-            0, 
-            this.view.state.doc.content.size,
-            newDoc.content
-          );
-          
-          // Mark this transaction as remote so plugin doesn't broadcast cursor position,
-          // and keep it out of the undo history: undo must never revert another person's edit.
-          tr.setMeta('remote', true);
-          tr.setMeta('addToHistory', false);
-          
-          // Convert adjusted markdown positions back to ProseMirror positions in NEW document
-          const clampedAnchor = Math.max(0, Math.min(newMarkdownAnchor, stateText.length));
-          const clampedHead = Math.max(0, Math.min(newMarkdownHead, stateText.length));
-          
-          const newPmAnchor = this.markdownPosToProseMirrorPos(clampedAnchor);
-          const newPmHead = this.markdownPosToProseMirrorPos(clampedHead);
-          
-          const docSize = tr.doc.content.size;
-          const safeAnchor = Math.max(0, Math.min(newPmAnchor, docSize));
-          const safeHead = Math.max(0, Math.min(newPmHead, docSize));
-          
-          try {
-            const $anchor = tr.doc.resolve(safeAnchor);
-            const $head = tr.doc.resolve(safeHead);
-            tr.setSelection(new TextSelection($anchor, $head));
-          } catch (e) {
-            // Selection might be invalid, fallback
-            try {
-              tr.setSelection(TextSelection.near(tr.doc.resolve(safeAnchor)));
-            } catch (e2) {
-              // If that fails too, just let ProseMirror use default selection
+      this.lastStateText = stateText;
+      // My own edit, written from inside its dispatch: the doc being applied
+      // already shows it, or a rebuild is queued after the dispatch.
+      if (this._ownEdit) return;
+      if (stateText !== this.docToText(this.view.state.doc)) this.rebuildFromBody();
+    }));
+  }
+
+  /**
+   * Replaces the view's doc with `body` when they differ (a remote edit; in
+   * Suggesting mode a delete, which leaves its text in body; undo and redo),
+   * then repaints. The caret goes to markdown offset `caret` when given, else
+   * keeps its place in the text.
+   */
+  private rebuildFromBody(caret?: number) {
+    if (!this.view || this.isUpdatingFromSyn) return;
+    const stateText = textOf(get(this.slice.docState));
+    const currentText = this.docToText(this.view.state.doc);
+    this.lastStateText = stateText;
+    if (stateText === currentText) {
+      this.comments.repaint();
+      return;
+    }
+    this.isUpdatingFromSyn = true;
+
+    // Capture current cursor position in OLD document
+    const currentSelection = this.view.state.selection;
+
+    // Convert to markdown positions in OLD document
+    const oldMarkdownAnchor = this.proseMirrorPosToMarkdownPos(currentSelection.anchor);
+    const oldMarkdownHead = this.proseMirrorPosToMarkdownPos(currentSelection.head);
+
+    // Calculate text changes
+    const changes = this.diffTexts(currentText, stateText);
+
+    // Calculate how cursor positions should shift based on changes
+    const calculateShift = (oldPos: number): number => {
+      let shift = 0;
+      for (const change of changes) {
+        if (change.position < oldPos) {
+          if (change.type === 'insert') {
+            // Text inserted before cursor - shift forward
+            shift += change.text!.length;
+          } else if (change.type === 'delete') {
+            // Text deleted before cursor - shift backward
+            const deleteEnd = change.position + change.length!;
+            if (deleteEnd <= oldPos) {
+              // Entire deletion before cursor
+              shift -= change.length!;
+            } else {
+              // Deletion overlaps cursor - place cursor at deletion start
+              shift = change.position - oldPos;
             }
           }
-          
-          this.view.dispatch(tr);
-          this.isUpdatingFromSyn = false;
-          // The replacement above threw the comment decorations away with the old doc.
-          this.comments.repaint();
         }
       }
-    ));
+      return shift;
+    };
+
+    // Apply shifts to markdown positions
+    const newMarkdownAnchor = caret ?? oldMarkdownAnchor + calculateShift(oldMarkdownAnchor);
+    const newMarkdownHead = caret ?? oldMarkdownHead + calculateShift(oldMarkdownHead);
+
+    // Build new document
+    const newDoc = this.createDocFromText(stateText);
+
+    // Replace entire document
+    const tr = this.view.state.tr.replaceWith(
+      0,
+      this.view.state.doc.content.size,
+      newDoc.content
+    );
+
+    // Mark this transaction as remote so plugin doesn't broadcast cursor position,
+    // and keep it out of the undo history: undo must never revert another person's edit.
+    tr.setMeta('remote', true);
+    tr.setMeta('addToHistory', false);
+
+    // Convert adjusted markdown positions back to ProseMirror positions in the NEW document
+    const newOffsets = new PmOffsets(newDoc, docToMarkdown(newDoc));
+    const docSize = tr.doc.content.size;
+    const safeAnchor = Math.max(0, Math.min(newOffsets.toPos(newMarkdownAnchor), docSize));
+    const safeHead = Math.max(0, Math.min(newOffsets.toPos(newMarkdownHead), docSize));
+
+    try {
+      const $anchor = tr.doc.resolve(safeAnchor);
+      const $head = tr.doc.resolve(safeHead);
+      tr.setSelection(new TextSelection($anchor, $head));
+    } catch (e) {
+      // Selection might be invalid, fallback
+      try {
+        tr.setSelection(TextSelection.near(tr.doc.resolve(safeAnchor)));
+      } catch (e2) {
+        // If that fails too, just let ProseMirror use default selection
+      }
+    }
+
+    try {
+      this.view.dispatch(tr);
+    } finally {
+      this.isUpdatingFromSyn = false;
+    }
+    // The replacement above threw the comment decorations away with the old doc.
+    this.comments.repaint();
   }
 
   onSelectionChanged(ranges: Array<{ from: number; to: number }>) {
@@ -905,50 +1063,12 @@ export class SynPmEditor extends LitElement implements CommentsHost {
 
   // Map a character position in markdown text to a ProseMirror document position
   private markdownPosToProseMirrorPos(markdownPos: number): number {
-    if (!this.view) return 0;
-    
-    // Use cached mapping if available
-    const pmPos = this.markdownToPmMap.get(markdownPos);
-    if (pmPos !== undefined) {
-      return pmPos + 1; // +1 for document opening
-    }
-    
-    // Fallback: find closest mapped position before this position
-    let closestMd = markdownPos;
-    while (closestMd > 0 && !this.markdownToPmMap.has(closestMd)) {
-      closestMd -= 1;
-    }
-    
-    const closestPm = this.markdownToPmMap.get(closestMd) || 0;
-    // Apply offset proportionally - this handles formatting characters between mapped positions
-    const offset = markdownPos - closestMd;
-    return closestPm + offset + 1;
+    return this.view && this.offsets ? this.offsets.toPos(markdownPos) : 0;
   }
 
   // Map a ProseMirror document position to markdown text position
   private proseMirrorPosToMarkdownPos(pmPos: number): number {
-    if (!this.view) return 0;
-    
-    // Adjust for document structure
-    const adjustedPmPos = pmPos - 1;
-    
-    // Use cached mapping if available
-    const mdPos = this.pmToMarkdownMap.get(adjustedPmPos);
-    
-    if (mdPos !== undefined) {
-      return mdPos;
-    }
-    
-    // Fallback: find closest mapped position before this position
-    let closestPm = adjustedPmPos;
-    while (closestPm > 0 && !this.pmToMarkdownMap.has(closestPm)) {
-      closestPm -= 1;
-    }
-    
-    const closestMd = this.pmToMarkdownMap.get(closestPm) || 0;
-    // Apply offset proportionally
-    const offset = adjustedPmPos - closestPm;
-    return closestMd + offset;
+    return this.view && this.offsets ? this.offsets.toOffset(pmPos) : 0;
   }
 
   renderCursor(agent: AgentPubKey, agentSelection: AgentSelection) {
