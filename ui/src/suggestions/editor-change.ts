@@ -60,11 +60,14 @@ export function suggestClassName(kind: SuggestKind, active: boolean): string {
 export interface TextChange { from: number; to: number; text: string }
 
 /**
- * The change from `oldText` to `newText`. A prefix/suffix diff is ambiguous
- * inside a run of equal characters (Backspace in "abb|b" reads as deleting
- * the last b), so `hint`, the range the editor really changed, decides: it is
- * taken when it explains the change, else the diff slides toward it as far
- * as equal characters allow.
+ * The change from `oldText` to `newText`, minimal: the deleted and the
+ * inserted text never start or end with the same character. A prefix/suffix
+ * diff is ambiguous inside a run of equal characters (Backspace in "abb|b"
+ * reads as deleting the last b), so `hint`, the range the editor really
+ * changed, decides: when it explains the change it is trimmed to the minimal
+ * change inside it (markup around the edited text drops out); else the diff
+ * slides toward it as far as equal characters allow (only a pure insert or
+ * delete can: a minimal replace has no equal character to slide over).
  */
 export function textChange(oldText: string, newText: string, hint?: { from: number; to: number }): TextChange | null {
   if (oldText === newText) return null;
@@ -72,7 +75,7 @@ export function textChange(oldText: string, newText: string, hint?: { from: numb
     const { from, to } = hint;
     const end = newText.length - (oldText.length - to);
     if (end >= from && oldText.slice(0, from) === newText.slice(0, from) && oldText.slice(to) === newText.slice(end)) {
-      return { from, to, text: newText.slice(from, end) };
+      return trimmed(oldText, { from, to, text: newText.slice(from, end) });
     }
   }
   let from = 0;
@@ -88,4 +91,12 @@ export function textChange(oldText: string, newText: string, hint?: { from: numb
     from -= 1; to -= 1; end -= 1;
   }
   return { from, to, text: newText.slice(from, end) };
+}
+
+/** `change` without the characters its deleted and inserted text share at the start and at the end. */
+function trimmed(oldText: string, change: TextChange): TextChange {
+  let { from, to, text } = change;
+  while (from < to && text && oldText[from] === text[0]) { from += 1; text = text.slice(1); }
+  while (from < to && text && oldText[to - 1] === text[text.length - 1]) { to -= 1; text = text.slice(0, -1); }
+  return { from, to, text };
 }
