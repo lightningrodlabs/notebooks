@@ -590,7 +590,7 @@ export class MarkdownNote extends LitElement {
   private paintPreview(sessionStore: SessionStore<TextEditorState, TextEditorEphemeralState>) {
     const preview = this.shadowRoot?.querySelector(".markd.preview") as HTMLElement | null;
     const doc = get(sessionStore.docState);
-    paintRendered(this, preview, textOf(doc, 'original'), doc ? commentsView(doc, false) : []);
+    paintRendered(this, preview, textOf(doc), doc ? commentsView(doc, false) : []);
   }
 
 

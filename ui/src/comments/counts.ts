@@ -3,7 +3,7 @@ import { Comment } from './types';
 export interface CommentCounts {
   open: number;
   resolved: number;
-  /** Pending suggestions. `open` and `resolved` count ordinary comments only. */
+  /** Pending suggestions. `open` counts ordinary comments only; `resolved` also counts closed suggestions, so their cards stay reachable. */
   suggestions: number;
 }
 
@@ -12,9 +12,8 @@ export function countComments(comments: Record<string, Comment> | undefined): Co
   let resolved = 0;
   let suggestions = 0;
   for (const c of Object.values(comments ?? {})) {
-    if (c.kind === 'suggestion') {
-      if (!c.resolved) suggestions += 1;
-    } else if (c.resolved) resolved += 1;
+    if (c.resolved) resolved += 1;
+    else if (c.kind === 'suggestion') suggestions += 1;
     else open += 1;
   }
   return { open, resolved, suggestions };

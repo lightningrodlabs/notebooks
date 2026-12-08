@@ -1,6 +1,6 @@
 import { CSSResult, css } from 'lit';
 import { CommentView } from './model';
-import { findQuote, makeQuote, stripInlineMarkdown } from './selector';
+import { Quote, findQuote, makeQuote, stripInlineMarkdown } from './selector';
 
 /**
  * Best-effort comment highlights over rendered markdown (where offsets into
@@ -59,20 +59,30 @@ function textRange(container: HTMLElement, start: number, end: number): Range | 
   return null;
 }
 
+/**
+ * The quotes to search for in the rendered text. Ranges are raw offsets, so
+ * `body` must be the raw body. Suggestions are not comments and are not painted.
+ */
+export function renderedQuotes(body: string, comments: CommentView[]): Quote[] {
+  return comments.filter(c => c.range && c.kind !== 'suggestion').map(c => {
+    const q = makeQuote(body, c.range!.start, c.range!.end);
+    return {
+      exact: stripInlineMarkdown(q.exact),
+      prefix: stripInlineMarkdown(q.prefix),
+      suffix: stripInlineMarkdown(q.suffix),
+      start: q.start,
+    };
+  });
+}
+
+/** `body` is the raw body (`textOf(doc)`), the text the comment ranges index. */
 export function paintRendered(owner: object, container: HTMLElement | null, body: string, comments: CommentView[]): void {
   if (!registry()) return;
   const ranges: Range[] = [];
   if (container) {
     const text = container.textContent ?? '';
-    for (const c of comments.filter(x => x.range)) {
-      const q = makeQuote(body, c.range!.start, c.range!.end);
-      const stripped = {
-        exact: stripInlineMarkdown(q.exact),
-        prefix: stripInlineMarkdown(q.prefix),
-        suffix: stripInlineMarkdown(q.suffix),
-        start: q.start,
-      };
-      const hit = findQuote(text, stripped);
+    for (const q of renderedQuotes(body, comments)) {
+      const hit = findQuote(text, q);
       const r = hit ? textRange(container, hit.start, hit.end) : null;
       if (r) ranges.push(r);
     }

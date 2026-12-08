@@ -114,7 +114,7 @@ export class RenderedNote extends LitElement {
       if (this._paintedDoc) freeDocLater(this._paintedDoc);
       this._paintedDoc = doc;
     }
-    paintRendered(this, container, textOf(doc, 'original'), doc ? commentsView(doc, false) : []);
+    paintRendered(this, container, textOf(doc), doc ? commentsView(doc, false) : []);
   }
 
   disconnectedCallback() {
