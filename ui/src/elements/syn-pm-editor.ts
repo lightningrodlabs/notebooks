@@ -48,6 +48,7 @@ import { SuggestHistory } from '../suggestions/history.js';
 import { TextChange, runSuggestOp, suggestOpFor } from '../suggestions/editor-change.js';
 import { changesOnlyText, renumbersOrderedList, suggestedChange } from '../suggestions/pm-transaction.js';
 import type { SuggestEdit } from '../suggestions/ops.js';
+import { selectionRanges, selectionStyle } from '../selections.js';
 import { placeAddButton } from '../comments/add-button.js';
 import { commentStyles } from '../comments/styles.js';
 import './comment-margin.js';
@@ -364,6 +365,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
       this.createSynPlugin(),
       this.createCommentsPlugin(),
       this.createSuggestionsPlugin(),
+      this.createSelectionsPlugin(),
       searchHitPlugin,
     ];
     this.inputRulesAt = plugins.findIndex(p => p.spec.isInputRules);
@@ -406,6 +408,8 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     // An edit in Suggesting mode belongs to the suggestion history, not the Editing one.
     if (this.suggesting && tr.docChanged && !tr.getMeta('remote')) tr.setMeta('addToHistory', false);
     this.view.updateState(this.view.state.apply(tr));
+    // Every path that can collapse the selection ends here, a suggested delete and a rebuild included.
+    this.updateAddButton();
   }
 
   /** In Suggesting mode, refuses formatting; text changes, selection, rebuilds and paints pass. */
@@ -573,6 +577,39 @@ export class SynPmEditor extends LitElement implements CommentsHost {
       },
     });
   }
+
+  /**
+   * The text other people have selected, in a light version of their color.
+   * Computed at each draw from the live cursors, so a rebuild cannot leave it stale.
+   */
+  private createSelectionsPlugin(): Plugin {
+    const self = this;
+    return new Plugin({
+      props: {
+        decorations(state) {
+          const synDoc = self.slice ? get(self.slice.docState) : undefined;
+          const ranges = selectionRanges(
+            synDoc, self.slice ? get(self.slice.ephemeral) : undefined, encodeHashToBase64(self.slice.myPubKey),
+          );
+          self._paintedSelections = ranges.length > 0;
+          if (ranges.length === 0) return DecorationSet.empty;
+          const serialized = docToMarkdown(state.doc);
+          // The offsets are body offsets: skip while this doc shows older text than Syn.
+          if (serialized.markdown !== textOf(synDoc)) return DecorationSet.empty;
+          const offsets = new PmOffsets(state.doc, serialized);
+          const max = state.doc.content.size;
+          const toPm = (o: number) => Math.max(0, Math.min(offsets.toPos(o), max));
+          return DecorationSet.create(state.doc, ranges
+            .map(r => ({ from: toPm(r.start), to: toPm(r.end), style: selectionStyle(getFolkColors(r.agent)) }))
+            .filter(d => d.from < d.to)
+            .map(d => Decoration.inline(d.from, d.to, { style: d.style })));
+        },
+      },
+    });
+  }
+
+  /** Whether the last draw painted a selection: one more draw is then needed to clear it. */
+  private _paintedSelections = false;
 
   /** Markdown offset → ProseMirror position against the maps `docToText` last built. */
   private offsetToPm(offset: number): number {
@@ -804,6 +841,12 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     this.comments.bind();
     // Subscribe to ephemeral (cursors) with debounce
     this._sliceUnsubs.push(this.slice.ephemeral.subscribe((cursors) => {
+      // Draw again when someone has, or just dropped, a selection. Not inside the
+      // dispatch that may have published my own caret.
+      const me = encodeHashToBase64(this.slice.myPubKey);
+      if (this._paintedSelections || selectionRanges(get(this.slice.docState), cursors, me).length > 0) {
+        queueMicrotask(() => this.view?.dispatch(this.view.state.tr.setMeta('remote', true)));
+      }
       // Initialize on first call
       if (!this._delayedCursors || Object.keys(this._delayedCursors).length === 0) {
         this._delayedCursors = cursors;

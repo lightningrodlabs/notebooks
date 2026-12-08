@@ -175,6 +175,7 @@ function reapply(state: TextEditorState, me: string, step: Step): Step {
  */
 export class SuggestHistory {
   private done: Step[] = [];
+
   private undone: Step[] = [];
 
   /** Call after each suggestion edit, with the doc as it is after the edit. Drops the redo tail. */

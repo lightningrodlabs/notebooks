@@ -1,4 +1,5 @@
 {
+  "root": true,
   "parser": "@typescript-eslint/parser",
   "extends": ["@open-wc", "prettier"],
   "plugins": ["@typescript-eslint"],
@@ -27,6 +28,8 @@
     "no-empty": "off",
     "no-nested-ternary": "off",
     "prefer-arrow-callback": "off",
-    "no-undef": "off"
+    "no-undef": "off",
+    "no-continue": "off",
+    "no-use-before-define": ["error", { "functions": false }]
   }
 }

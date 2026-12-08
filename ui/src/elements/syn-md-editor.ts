@@ -28,6 +28,7 @@ import { SuggestHistory } from '../suggestions/history.js';
 import {
   caretAfterSuggest, lineBreaks, runSuggestOp, suggestClassName, suggestOpFor,
 } from '../suggestions/editor-change.js';
+import { selectionRanges, selectionStyle } from '../selections.js';
 import { placeAddButton } from '../comments/add-button.js';
 import { commentStyles } from '../comments/styles.js';
 import './comment-margin.js';
@@ -433,7 +434,10 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
               this.editor.posFromIndex(0)
             );
           }
+          // These selections carry no origin, so beforeSelectionChange skips the button.
+          this.updateAddButton({ anchor: this.editor.getCursor('anchor'), head: this.editor.getCursor('head') });
         }
+        this.paintSelections(state, cursors);
       }
     );
     this.comments.bind();
@@ -484,7 +488,8 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
         if (e.origin !== 'undo' && e.origin !== 'redo') this.onSuggestedChange(fromIndex, toIndex, insertedText);
         return;
       }
-      const removedText = e.removed ? e.removed.join('\n') : '';
+      // A beforeChange event has no `removed`: read the text while the editor still holds it.
+      const removedText = this.editor.getRange(e.from, e.to);
       const redoStart = this.createHistoryAnchor(fromIndex);
 
       if (toIndex > fromIndex) {
@@ -502,7 +507,9 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
           insertText: insertedText,
         },
         undo: {
-          anchor: redoStart,
+          // Taken after the edit. A cursor follows its character, so the one
+          // taken before an insert ends up after the inserted text.
+          anchor: this.createHistoryAnchorForDoc(get(this.slice.docState), fromIndex),
           deleteCount: insertedText.length,
           insertText: removedText,
         },
@@ -580,6 +587,16 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
         this._suggestMarks.push(this.editor.setBookmark(this.editor.posFromIndex(at), { widget }));
       }
     }
+  }
+
+  /** CodeMirror TextMarkers on the text other people have selected. */
+  private _selectionMarks: Array<{ clear(): void }> = [];
+
+  private paintSelections(doc: Automerge.Doc<TextEditorState>, cursors: TextEditorEphemeralState) {
+    for (const m of this._selectionMarks) m.clear();
+    this._selectionMarks = selectionRanges(doc, cursors, encodeHashToBase64(this.slice.myPubKey)).map(r =>
+      this.editor.markText(this.editor.posFromIndex(r.start), this.editor.posFromIndex(r.end), { css: selectionStyle(getFolkColors(r.agent)) })
+    );
   }
 
   paint(segs: Segment[], activeId: string | null) {

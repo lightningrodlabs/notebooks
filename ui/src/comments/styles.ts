@@ -17,17 +17,14 @@ export const commentStyles = css`
     background: rgba(255, 170, 0, 0.6);
     box-shadow: 0 0 0 1px rgba(230, 140, 0, 0.9);
   }
-  /* --nb-suggest-color is set per author by the host. */
+  /* Added text is green and deleted text is red, for every author. */
   .nb-suggest-ins {
-    color: var(--nb-suggest-color);
+    color: #1a7f37;
     text-decoration: underline;
   }
   .nb-suggest-del {
-    color: var(--nb-suggest-color);
+    color: #cf222e;
     text-decoration: line-through;
-  }
-  .nb-suggest-break {
-    color: var(--nb-suggest-color);
   }
   .nb-suggest-active {
     background: rgba(100, 150, 255, 0.2);
