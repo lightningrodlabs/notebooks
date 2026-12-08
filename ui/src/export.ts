@@ -1,6 +1,5 @@
 import sanitize from "sanitize-filename";
 import { Notebook } from "./types";
-import { textOf } from "./text";
 
 const EXPORT_FORMAT_VERSION = "1"
 const PREFIX = "notebooks"
@@ -42,13 +41,6 @@ export const noteTextFromExport = (note: unknown): string => {
     }
     return ""
 }
-
-/**
- * The text of a markdown file made from a note: without pending suggestions,
- * which are not part of the note until accepted. Needs a real Automerge doc,
- * as a plain snapshot has no marks and gives the raw text.
- */
-export const markdownFileText = (doc: Parameters<typeof textOf>[0]): string => textOf(doc, 'original')
 
 export const exportNote = (state: Notebook) => {
     const fileName = sanitize(`${PREFIX}_export_${state.meta.title}.json`)
