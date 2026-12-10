@@ -114,6 +114,19 @@ Other changes in 0.9.1:
 - The "Copy rendered view to pocket" button shows only while the rendered view
   is open.
 
+## Search in Moss
+
+Version 0.9.2 gives Moss's search the text of notes, not only their titles.
+It ships as a UI-only release on the 0.9.0 line.
+
+In a Moss that calls `searchAssets` (the Weave API 0.7.0-rc.6 and later), a
+result shows the note's name and the lines where the text matched. Opening a
+match opens the note with that match selected. An earlier Moss calls `search`,
+which now also finds notes by their text but shows only the note's name.
+
+The search reads the note index. A note that the index did not read yet
+matches by its title only.
+
 ## Each release: cut a webhapp
 
 1. Bump `version` in `ui/package.json` (must be higher than the installed
