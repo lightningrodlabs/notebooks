@@ -1,7 +1,7 @@
 import { wrapPathInSvg } from '@holochain-open-dev/elements';
 import { Hrl } from '@holochain-open-dev/utils';
 import { SynClient, SynStore } from '@holochain-syn/core';
-import { AppClient, CellType, ProvisionedCell, RoleName, ZomeName, decodeHashFromBase64 } from '@holochain/client';
+import { AppClient, DnaHash, ProvisionedCell, RoleName, encodeHashToBase64 } from '@holochain/client';
 import {
   WeaveClient,
   AppletServices,
@@ -10,12 +10,56 @@ import {
   WeaveServices,
   AssetInfo,
   RecordInfo,
+  SearchHit,
+  SearchOptions,
 } from '@theweave/api';
 import { msg } from '@lit/localize';
 import { mdiNotebook, mdiNotebookOutline } from '@mdi/js';
 import { decode } from '@msgpack/msgpack';
 import { ZomeNoteBackend } from './note-index-backend';
+import { NoteIndex } from './note-index';
+import { noteStorage } from './note-index-storage';
+import { searchNotes } from './moss-search';
 import { NoteMeta } from './types';
+
+/**
+ * The note index that search reads. The app's main view sets it to the index
+ * it keeps, which also holds the text of open notes as it is typed. Where Moss
+ * searches in a window without that view, search starts its own the first
+ * time, which reads the saved index and keeps it up to date from then on.
+ */
+let searchIndex: { index: NoteIndex; dnaHash: DnaHash } | undefined;
+let ownIndex = false;
+
+export function setSearchIndex(index: NoteIndex, dnaHash: DnaHash) {
+  if (ownIndex) searchIndex?.index.stop();
+  ownIndex = false;
+  searchIndex = { index, dnaHash };
+}
+
+async function indexFor(appletClient: AppClient): Promise<{ index: NoteIndex; dnaHash: DnaHash }> {
+  if (!searchIndex) {
+    const appInfo = await appletClient.appInfo();
+    const dnaHash = (appInfo!.cell_info.notebooks[0].value as ProvisionedCell).cell_id[0];
+    if (!searchIndex) {
+      const index = new NoteIndex(
+        new ZomeNoteBackend(appletClient),
+        noteStorage(`${encodeHashToBase64(dnaHash)}:${encodeHashToBase64(appInfo!.agent_pub_key)}`),
+      );
+      index.start();
+      searchIndex = { index, dnaHash };
+      ownIndex = true;
+    }
+  }
+  return searchIndex;
+}
+
+/** Search the notes once the index knows which exist. Notes it has not read yet match by title. */
+async function searchNotesOf(appletClient: AppClient, query: string, options: SearchOptions): Promise<SearchHit[]> {
+  const { index, dnaHash } = await indexFor(appletClient);
+  await index.listed;
+  return searchNotes(index.all(), query, options, dnaHash);
+}
 
 // First define your AppletServices that We can call on your applet
 // to do things like search your applet or get information
@@ -72,16 +116,10 @@ export const appletServices: AppletServices = {
     weServices: WeaveServices,
     searchFilter: string
   ): Promise<Array<WAL>> => {
-    // Two batch calls, whatever the number of notes.
-    const backend = new ZomeNoteBackend(appletClient);
-    const live = (await backend.listHeads()).filter(h => !h.archived).map(h => h.hash);
-    const documents = await backend.getDocuments(live);
-    const appInfo = await appletClient.appInfo();
-    const dnaHash = (appInfo?.cell_info.notebooks[0].value as ProvisionedCell).cell_id[0];
-    const query = searchFilter.toLowerCase();
-
-    return documents
-      .filter(d => d.title.toLowerCase().includes(query))
-      .map(d => ({ hrl: [dnaHash, decodeHashFromBase64(d.hash)], context: {} }));
+    // For a Moss that does not call searchAssets.
+    const hits = await searchNotesOf(appletClient, searchFilter, { limit: 50, maxMatchesPerHit: 0 });
+    return hits.map((h) => h.wal);
   },
+  searchAssets: async (appletClient, _appletHash, _weaveServices, searchFilter, options) =>
+    searchNotesOf(appletClient, searchFilter, options),
 };

@@ -76,11 +76,11 @@ import "./elements/rendered-note.js";
 import "./elements/all-notes.js";
 import "./elements/markdown-import.js";
 import { createNote } from "./index.js";
-import { appletServices } from "./we-applet.js";
+import { appletServices, setSearchIndex } from "./we-applet.js";
 import { NoteMeta, NoteWorkspace, Notebook, noteMetaB64ToRaw, noteMetaToB64 } from "./types.js";
 import { textOf } from "./text";
 import { parseTags, tagsOf } from "./tags";
-import { mainView } from "./views";
+import { mainView, revealOf } from "./views";
 import type { Reveal } from "./search";
 import { TextEditorState } from "./grammar";
 import { exportComments } from "./comments/export";
@@ -114,6 +114,8 @@ type View =
   | {
     type: "standalone-note";
     noteHash: EntryHash;
+    /** A search hit to select once the note is open, from a Moss search. */
+    reveal?: Reveal;
   }
   | {
     type: "rendered-note";
@@ -244,6 +246,7 @@ export class NotebooksApp extends LitElement {
                                     ? "rendered-note"
                                     : "standalone-note",
                                 noteHash: weaveClient.renderInfo.view.wal.hrl[1],
+                                reveal: revealOf(weaveClient.renderInfo.view.wal),
                               },
                               client: weaveClient.renderInfo.appletClient as unknown as AppClient,
                               profilesClient: weaveClient.renderInfo
@@ -371,6 +374,7 @@ export class NotebooksApp extends LitElement {
       noteStorage(`${encodeHashToBase64(dnaHash)}:${encodeHashToBase64(myPubKey)}`),
     );
     this._noteIndex.start();
+    setSearchIndex(this._noteIndex, dnaHash);
     // Our own writes (a new note, a commit, an archive) signal at once;
     // changes by others arrive by gossip and are found by the timed refresh.
     this._signalUnsub = this._synStore.client.onSignal((signal: any) => {
@@ -562,7 +566,7 @@ export class NotebooksApp extends LitElement {
                       type: "main",
                     }}
                     @tag-selected=${(e: CustomEvent) => this.showTagged(e.detail.key)}
-                    .reveal=${this.view.type === "note" ? this.view.reveal : undefined}
+                    .reveal=${this.view.type === "note" || this.view.type === "standalone-note" ? this.view.reveal : undefined}
                     .standalone=${this.view.type === "standalone-note"} 
                     style="flex: 1;">
                   </richtext-note>`;
@@ -572,7 +576,7 @@ export class NotebooksApp extends LitElement {
                     type: "main",
                   }}
                   @tag-selected=${(e: CustomEvent) => this.showTagged(e.detail.key)}
-                  .reveal=${this.view.type === "note" ? this.view.reveal : undefined}
+                  .reveal=${this.view.type === "note" || this.view.type === "standalone-note" ? this.view.reveal : undefined}
                     .standalone=${this.view.type === "standalone-note"} 
                   style="flex: 1;">
                 </markdown-note>`;
