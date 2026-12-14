@@ -28,12 +28,13 @@ function matchOf(h: FoundHit, query: string): SearchMatch {
 /**
  * The notes that match `query`, as Moss search hits: one per note, with the
  * places in its text where the query occurs. Archived notes are left out.
- * Notes whose title matches come first, then the most recently modified.
+ * The most recently modified notes come first, and notes without a known time
+ * last, as Moss sorts the hits of all Tools.
  */
 export function searchNotes(entries: NoteEntry[], query: string, options: SearchOptions, dnaHash: DnaHash): SearchHit[] {
   const q = query.toLowerCase();
   if (!q) return [];
-  const found: Array<{ hit: SearchHit; inTitle: boolean; modified: number }> = [];
+  const found: SearchHit[] = [];
   for (const entry of entries) {
     if (entry.archived) continue;
     const name = entryDisplayTitle(entry);
@@ -48,10 +49,11 @@ export function searchNotes(entries: NoteEntry[], query: string, options: Search
       hit.matches = hits.map((h) => matchOf(h, query));
     }
     if (total > hits.length) hit.matchCount = total;
-    found.push({ hit, inTitle, modified: entry.modified ?? entry.doc?.created ?? 0 });
+    const lastModified = entry.modified ?? entry.doc?.created;
+    if (lastModified !== undefined) hit.lastModified = lastModified;
+    found.push(hit);
   }
   return found
-    .sort((a, b) => Number(b.inTitle) - Number(a.inTitle) || b.modified - a.modified)
-    .slice(0, options.limit)
-    .map((f) => f.hit);
+    .sort((a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0))
+    .slice(0, options.limit);
 }

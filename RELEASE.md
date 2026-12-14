@@ -127,6 +127,12 @@ which now also finds notes by their text but shows only the note's name.
 The search reads the note index. A note that the index did not read yet
 matches by its title only.
 
+Version 0.9.3 tells Moss when each note last changed, so that Moss can sort the
+results of all Tools by time. It ships as a UI-only release on the 0.9.0 line.
+Moss reads the time from the Weave API 0.7.0-rc.7 and later. The results from
+Notebooks are now in order of time, with the most recent first. Before, notes
+with a match in the title came first.
+
 ## Each release: cut a webhapp
 
 1. Bump `version` in `ui/package.json` (must be higher than the installed

@@ -47,19 +47,39 @@ describe('searchNotes', () => {
     expect(hits.map((h) => h.assetInfo.name)).toEqual(['one']);
   });
 
-  it('puts title matches first, then the most recently modified', () => {
+  it('puts the most recently modified first, also before an older title match', () => {
     const hits = searchNotes(
-      [note(1, 'old', 'apple'), note(2, 'new', 'apple'), note(3, 'Apple pie', 'Apple pie')],
+      [note(1, 'Apple pie', 'Apple pie'), note(2, 'old', 'apple'), note(3, 'new', 'apple')],
       'apple',
       options,
       dnaHash,
     );
-    expect(hits.map((h) => h.assetInfo.name)).toEqual(['Apple pie', 'new', 'old']);
+    expect(hits.map((h) => h.assetInfo.name)).toEqual(['new', 'old', 'Apple pie']);
   });
 
-  it('returns at most limit hits', () => {
+  it('says when each note last changed', () => {
+    const at = 1796916487256;
+    const hits = searchNotes([note(1, 'n', 'apple', { modified: at })], 'apple', options, dnaHash);
+    expect(hits[0].lastModified).toBe(at);
+  });
+
+  it('uses the creation time of a note without commits, and no time if neither is known', () => {
+    const doc = { title: 'Apple', editorType: 'markdown' as const, author: 'a', created: 7 };
+    const unread = { modified: undefined, derived: { text: '', title: 'Apple', tags: [], comments: [] } };
+    const hits = searchNotes(
+      [note(1, '', '', { ...unread, doc: undefined }), note(2, '', '', { ...unread, doc })],
+      'apple',
+      options,
+      dnaHash,
+    );
+    expect(hits.map((h) => h.lastModified)).toEqual([7, undefined]);
+    expect('lastModified' in hits[1]).toBe(false);
+  });
+
+  it('returns at most limit hits, the most recent ones', () => {
     const notes = [1, 2, 3].map((n) => note(n, `n${n}`, 'apple'));
-    expect(searchNotes(notes, 'apple', { ...options, limit: 2 }, dnaHash)).toHaveLength(2);
+    const hits = searchNotes(notes, 'apple', { ...options, limit: 2 }, dnaHash);
+    expect(hits.map((h) => h.assetInfo.name)).toEqual(['n3', 'n2']);
   });
 
   it('matches the title of a note whose text is not indexed yet', () => {
