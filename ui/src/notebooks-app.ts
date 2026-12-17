@@ -563,7 +563,7 @@ export class NotebooksApp extends LitElement {
               <sl-icon .src=${wrapPathInSvg(mdiArrowLeft)} label=${msg("Back to the notes")}></sl-icon>
             </sl-button>
             <span class="archived-label">${msg("Archived")}</span>
-            <span>${msg("Read only. To edit this note, restore it in the list.")}</span>
+            <span>${msg("Read only. To edit this note, unarchive it in the list.")}</span>
           </div>
           <syn-document-context .documentstore=${this._synStore.documents.get(this.view.noteHash)!}>
             <rendered-note anyStyle style="flex: 1;"></rendered-note>

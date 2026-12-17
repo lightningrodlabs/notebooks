@@ -11,7 +11,8 @@ import "@shoelace-style/shoelace/dist/components/card/card.js";
 import "@shoelace-style/shoelace/dist/components/relative-time/relative-time.js";
 import "@shoelace-style/shoelace/dist/components/skeleton/skeleton.js";
 import "@shoelace-style/shoelace/dist/components/checkbox/checkbox.js";
-import { mdiArchive, mdiTrayArrowUp } from "@mdi/js";
+import "@shoelace-style/shoelace/dist/components/button/button.js";
+import { mdiArchive } from "@mdi/js";
 import { decodeHashFromBase64 } from "@holochain/client";
 import SlCheckbox from "@shoelace-style/shoelace/dist/components/checkbox/checkbox.js";
 import { SortDirection } from "./column-label.js";
@@ -253,6 +254,10 @@ export class AllNotes extends LitElement {
     const modifiedDate = note.modified ? new Date(note.modified) : undefined
     const title = note.title
     const open = () => this.openNote(note.hash)
+    const toggle = (e: MouseEvent) => {
+      e.stopPropagation()
+      this.toggleArchived(note)
+    }
     return html`
         <div
           class="note-row"
@@ -284,16 +289,11 @@ export class AllNotes extends LitElement {
           <span class="note-author">
             <agent-avatar .agentPubKey=${decodeHashFromBase64(note.author)}></agent-avatar>
           </span>
-          <span class="note-controls"> 
-          <sl-icon-button class=${note.archived ? "restore" : ""}
-          title=${note.archived ? msg("Restore from the archive") : msg("Archive")}
-          label=${note.archived ? msg("Restore from the archive") : msg("Archive")}
-          .src=${wrapPathInSvg(note.archived ? mdiTrayArrowUp : mdiArchive)}
-          @click=${(e:MouseEvent) => {
-            e.stopPropagation()
-            this.toggleArchived(note)
-          }}>
-          </sl-icon-button>
+          <span class="note-controls" @keypress=${(e: KeyboardEvent) => e.stopPropagation()}>
+          ${note.archived
+            // A word: every common "unarchive" icon is the archive icon with a small arrow turned round.
+            ? html`<sl-button size="small" @click=${toggle}>${msg("Unarchive")}</sl-button>`
+            : html`<sl-icon-button title=${msg("Archive")} label=${msg("Archive")} .src=${wrapPathInSvg(mdiArchive)} @click=${toggle}></sl-icon-button>`}
           </span>
 
         </div>
@@ -328,7 +328,7 @@ export class AllNotes extends LitElement {
     const rows = this.doSort([...this.shownRows])
 
     return html`
-      <div class="notes">
+      <div class="notes ${this.showArchived ? "with-archived" : ""}">
         <div class="toolbar">
           <slot name="start"></slot>
           ${this.error ? html`
@@ -497,8 +497,9 @@ export class AllNotes extends LitElement {
         justify-content:center;
         font-size: 24px;
       }
-      .restore {
-        color: var(--sl-color-primary-600);
+      /* Room for the Unarchive button, in every row so the columns line up. */
+      .with-archived .note-controls {
+        width: 92px;
       }
       .loading {
         display: flex;

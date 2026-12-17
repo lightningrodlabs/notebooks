@@ -96,11 +96,14 @@ async function main() {
   await read('Plain', 'Edited. First text of Plain', `(() => { const l = window.__tag('ALL-NOTES'); const id = l.noteRows.find(n => n.title.includes('Plain')).hash; l.shadowRoot.querySelector('search-box').dispatchEvent(new CustomEvent('search-pick', { detail: { id, reveal: { query: 'text', offset: 10 } } })); return true; })()`);
 
   console.log('8. restore');
-  await A.eval(`(window.__row('Plain').querySelector('sl-icon-button').click(), true)`);
+  await A.eval(`(window.__row('Plain').querySelector('.note-controls sl-button').focus(), true)`);
+  for (const type of ['keyDown', 'keyUp']) await A.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) });
   await until(`window.__row('Plain') && !window.__row('Plain').textContent.includes('Archived')`, 'the restored row');
-  // One live and one archived row: their buttons must not look alike.
-  const icons = JSON.parse(await A.eval(`JSON.stringify(['Plain', 'Rich'].map(t => { const b = window.__row(t).querySelector('sl-icon-button'); return { title: b.title, src: b.src, color: getComputedStyle(b).color }; }))`));
-  check(icons[0].title === 'Archive' && /^Restore/.test(icons[1].title) && icons[0].src !== icons[1].src && icons[0].color !== icons[1].color, `archive and restore differ in icon and color (${icons.map(i => `${i.title} ${i.color}`).join(', ')})`);
+  check(await A.eval(`window.__app().view.type === 'main'`), 'Enter on Unarchive does not open the note too');
+  // One live and one archived row: their buttons must not look alike, and the columns must line up.
+  const rows = JSON.parse(await A.eval(`JSON.stringify(['Plain', 'Rich'].map(t => { const r = window.__row(t), b = r.querySelector('.note-controls').firstElementChild, box = b.getBoundingClientRect(), cell = r.querySelector('.note-controls').getBoundingClientRect(); return { tag: b.tagName, name: b.title || b.textContent.trim(), fits: box.left >= cell.left - 1 && box.right <= cell.right + 1, author: r.querySelector('.note-author').getBoundingClientRect().left }; }))`));
+  check(rows[0].tag === 'SL-ICON-BUTTON' && rows[0].name === 'Archive' && rows[1].tag === 'SL-BUTTON' && rows[1].name === 'Unarchive', `a live note has the archive icon, an archived one the word Unarchive (${rows.map(x => x.name).join(', ')})`);
+  check(rows.every(x => x.fits) && rows[0].author === rows[1].author, 'the buttons fit and the columns line up');
   await shot(A, 'archived-list');
   await A.eval(`(window.__row('Plain').click(), true)`);
   check(await until(`window.__text()?.includes('Edited. First text')`, 'the editor'), 'a restored note opens in its editor');

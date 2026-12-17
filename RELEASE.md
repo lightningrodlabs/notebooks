@@ -146,8 +146,8 @@ Version 0.9.4 ships as a UI-only release on the 0.9.0 line.
 - Tables in rendered markdown have borders and a shaded header.
 - The bar at the bottom is gone, so an open note has the full height. Create
   Note is at the top left of the list, About and Settings at the top right.
-- The archive and restore buttons are larger. Archive shows a box, and restore
-  shows an arrow out of a tray, in the accent color.
+- The archive button is larger and shows an archive box. An archived note has an
+  Unarchive button.
 - An archived note opens from the list to read only. It shows the last saved
   text of the note's main workspace and does not join the note's session.
 
