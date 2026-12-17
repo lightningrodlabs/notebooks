@@ -8,17 +8,18 @@
 const ROLE_TOKENS: Record<string, string[]> = {
   // `app-bg` is the backdrop of Moss itself. The tool draws on `surface`, so it stands out from the group around it.
   surface: ['--sl-color-neutral-0', '--sl-input-background-color', '--sl-input-background-color-hover', '--sl-input-background-color-focus'],
-  'surface-raised': ['--sl-panel-background-color', '--nb-bar-bg'],
+  'surface-raised': ['--sl-panel-background-color'],
   'surface-sunken': ['--sl-color-neutral-50', '--sl-color-neutral-100', '--nb-page-bg'],
   'surface-hover': ['--nb-hover'],
-  border: ['--sl-color-neutral-200', '--sl-color-neutral-300', '--sl-input-border-color', '--sl-panel-border-color'],
+  border: ['--nb-bar-border', '--sl-color-neutral-200', '--sl-color-neutral-300', '--sl-input-border-color', '--sl-panel-border-color'],
   'border-strong': ['--sl-color-neutral-400', '--sl-input-border-color-hover'],
   'text-subtle': ['--sl-color-neutral-500', '--sl-input-placeholder-color', '--sl-input-help-text-color'],
   'text-muted': ['--sl-color-neutral-600', '--sl-color-neutral-700'],
   text: ['--sl-color-neutral-800', '--sl-color-neutral-900', '--sl-color-neutral-1000', '--sl-input-color', '--sl-input-color-hover', '--sl-input-color-focus', '--sl-input-label-color', '--nb-bar-text'],
   'text-on-accent': ['--nb-text-on-accent'],
   accent: ['--sl-color-primary-500', '--sl-color-primary-600', '--sl-color-primary-700', '--sl-input-border-color-focus'],
-  'accent-subtle': ['--sl-color-primary-50', '--sl-color-primary-100'],
+  // The footer too: in light themes the raised surface is as white as a note.
+  'accent-subtle': ['--sl-color-primary-50', '--sl-color-primary-100', '--nb-bar-bg'],
   success: ['--sl-color-success-600', '--nb-inserted'],
   warning: ['--sl-color-warning-600', '--sl-color-warning-700'],
   danger: ['--sl-color-danger-500', '--sl-color-danger-600', '--nb-deleted'],

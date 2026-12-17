@@ -754,7 +754,7 @@ export class NotebooksApp extends LitElement {
 `
 
     return html`
-    <div style="height: 40px; background-color: var(--nb-bar-bg, #0c4a6e); display:flex;align-items:center;">
+    <div class="footer" style="height: 40px; background-color: var(--nb-bar-bg, #0c4a6e); border-top: 1px solid var(--nb-bar-border, transparent); display:flex;align-items:center;">
       <h3 style="color:var(--nb-bar-text, white);margin-left:10px;">${msg("Notebooks")} 
       </h3>
         ${buttons}
