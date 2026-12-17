@@ -98,6 +98,10 @@ async function main() {
   console.log('8. restore');
   await A.eval(`(window.__row('Plain').querySelector('sl-icon-button').click(), true)`);
   await until(`window.__row('Plain') && !window.__row('Plain').textContent.includes('Archived')`, 'the restored row');
+  // One live and one archived row: their buttons must not look alike.
+  const icons = JSON.parse(await A.eval(`JSON.stringify(['Plain', 'Rich'].map(t => { const b = window.__row(t).querySelector('sl-icon-button'); return { title: b.title, src: b.src, color: getComputedStyle(b).color }; }))`));
+  check(icons[0].title === 'Archive' && /^Restore/.test(icons[1].title) && icons[0].src !== icons[1].src && icons[0].color !== icons[1].color, `archive and restore differ in icon and color (${icons.map(i => `${i.title} ${i.color}`).join(', ')})`);
+  await shot(A, 'archived-list');
   await A.eval(`(window.__row('Plain').click(), true)`);
   check(await until(`window.__text()?.includes('Edited. First text')`, 'the editor'), 'a restored note opens in its editor');
 
