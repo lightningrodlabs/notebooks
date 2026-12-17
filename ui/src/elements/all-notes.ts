@@ -11,7 +11,7 @@ import "@shoelace-style/shoelace/dist/components/card/card.js";
 import "@shoelace-style/shoelace/dist/components/relative-time/relative-time.js";
 import "@shoelace-style/shoelace/dist/components/skeleton/skeleton.js";
 import "@shoelace-style/shoelace/dist/components/checkbox/checkbox.js";
-import { mdiDelete, mdiRestore } from "@mdi/js";
+import { mdiArchiveArrowDown, mdiArchiveArrowUp } from "@mdi/js";
 import { decodeHashFromBase64 } from "@holochain/client";
 import SlCheckbox from "@shoelace-style/shoelace/dist/components/checkbox/checkbox.js";
 import { SortDirection } from "./column-label.js";
@@ -286,7 +286,9 @@ export class AllNotes extends LitElement {
           </span>
           <span class="note-controls"> 
           <sl-icon-button 
-          .src=${wrapPathInSvg(note.archived ? mdiRestore : mdiDelete)}
+          title=${note.archived ? msg("Restore from the archive") : msg("Archive")}
+          label=${note.archived ? msg("Restore from the archive") : msg("Archive")}
+          .src=${wrapPathInSvg(note.archived ? mdiArchiveArrowUp : mdiArchiveArrowDown)}
           @click=${(e:MouseEvent) => {
             e.stopPropagation()
             this.toggleArchived(note)
@@ -327,7 +329,8 @@ export class AllNotes extends LitElement {
 
     return html`
       <div class="notes">
-        <div style="display:flex;width:100%;align-items:center;gap:16px;margin-bottom:10px">
+        <div class="toolbar">
+          <slot name="start"></slot>
           ${this.error ? html`
           <display-error
             .headline=${msg("Error fetching notes")}
@@ -358,6 +361,7 @@ export class AllNotes extends LitElement {
             .bounds=${() => this.closest(".flex-scrollable-container")?.getBoundingClientRect()}
             @search-pick=${(e: CustomEvent<SearchPick>) => this.openNote(e.detail.id, e.detail.reveal)}
           ></search-box>
+          <div class="end"><slot name="end"></slot></div>
         </div>
         <div class="notes-row notes-header">
           <span class="note-title"> 
@@ -427,6 +431,22 @@ export class AllNotes extends LitElement {
         flex: 1; 
         min-width: 0;
       }
+      /* In view while the list scrolls under it. */
+      .toolbar {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 8px 0;
+        margin: -8px 0 2px;
+        background: var(--nb-page-bg, #ededed);
+      }
+      .end {
+        display: flex;
+        align-items: center;
+      }
       /* Narrow: drop the Created and Style columns so the rest fit. */
       @media (max-width: 860px) {
         .note-created, .note-style {
@@ -472,8 +492,10 @@ export class AllNotes extends LitElement {
       }
       .note-controls {
         display:flex;
-        width:20px;
+        width: 40px;
+        margin-left: 4px;
         justify-content:center;
+        font-size: 24px;
       }
       .loading {
         display: flex;

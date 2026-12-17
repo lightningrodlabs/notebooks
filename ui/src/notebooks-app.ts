@@ -175,14 +175,15 @@ export class NotebooksApp extends LitElement {
   @query('#settings')
   private _settings!: SlDialog;
 
+  @query("#about-dialog")
+  private _aboutDialog!: SlDialog;
+
   @query("#file-input")
   _fileInput!: HTMLElement
 
   @query("#markdown-dialog")
   _markdownDialog!: SlDialog
 
-  @query("#about-dialog")
-  _aboutDialog!: SlDialog
 
   @query("#create-title")
   _createTitle!: SlInput
@@ -631,13 +632,19 @@ export class NotebooksApp extends LitElement {
                   const { noteHash, reveal, archived } = e.detail;
                   this.view = archived ? { type: "archived-note", noteHash } : { type: "note", noteHash, reveal };
                 }}
-              ></all-notes>
+              >
+                <sl-button slot="start" class="create-button" variant="primary" @click=${() => this._newNoteDialog.show()}>${msg("Create Note")}</sl-button>
+                <sl-icon-button slot="end" class="about-button" title=${msg("About Notebooks")} label=${msg("About Notebooks")}
+                  .src=${wrapPathInSvg(mdiInformation)} @click=${() => this._aboutDialog.show()}></sl-icon-button>
+                <sl-icon-button slot="end" class="settings-button" title=${msg("Settings")} label=${msg("Settings")}
+                  .src=${wrapPathInSvg(mdiCog)} @click=${() => this._settings.show()}></sl-icon-button>
+              </all-notes>
               `:``}
             </div>
           </div>
         </div>
       </div>
-      ${this.renderNewNoteButton()}
+      ${this.renderNewNoteDialog()}
     `;
   }
 
@@ -671,20 +678,8 @@ export class NotebooksApp extends LitElement {
     this.creatingNote = false;
   }
 
-  renderNewNoteButton() {
-    return html`<sl-button
-        variant="primary"
-        style="
-      margin: 16px;
-      position: absolute;
-      right: 0;
-      bottom: 0;
-    "
-        @click=${() => this._newNoteDialog.show()}
-      >
-        ${msg("Create Note")}
-      </sl-button>
-      <sl-dialog .label=${msg("Create Note")} id="new-note-dialog"
+  renderNewNoteDialog() {
+    return html`<sl-dialog .label=${msg("Create Note")} id="new-note-dialog"
         @sl-show=${() => {
             (this.shadowRoot?.getElementById("note-type") as any).value = getPreferences().newNoteType
           }}
@@ -737,29 +732,6 @@ export class NotebooksApp extends LitElement {
         >${this._myProfile.value.value?.entry.nickname}</span
       >
     </div>`;
-  }
-
-  renderFooter() {
-    const buttons = html`
-    <div style="display:flex;align-items:center;margin-right:${isWeaveContext()? "0px": "40px"};">
-      <sl-icon-button 
-        style="color:var(--nb-bar-text, white);"
-        .src=${wrapPathInSvg(mdiInformation)}
-        @click=${() => {
-          this._aboutDialog.show()
-        }}>
-        </sl-icon-button>
-      <sl-icon-button style="color:var(--nb-bar-text, white);" class="settings-button" .src=${wrapPathInSvg(mdiCog)} @click=${() => { this._settings.show() }}></sl-icon-button>
-      </div>
-`
-
-    return html`
-    <div class="footer" style="height: 40px; background-color: var(--nb-bar-bg, #0c4a6e); border-top: 1px solid var(--nb-bar-border, transparent); display:flex;align-items:center;">
-      <h3 style="color:var(--nb-bar-text, white);margin-left:10px;">${msg("Notebooks")} 
-      </h3>
-        ${buttons}
-    </div>
-    `
   }
 
   @state()
@@ -894,12 +866,11 @@ export class NotebooksApp extends LitElement {
           </div>
       </sl-dialog>
       <div class="column" style="flex: 1; display: flex;">
-        <div class="fill row" style="width: 100vw; height: 100%;">
+        <div class="fill row" style="width: 100%; height: 100%;">
           <profile-prompt style="flex: 1;">
             ${this.renderContent()}
           </profile-prompt>
         </div>
-        ${this.renderFooter()}
       </div>
     `;
   }
@@ -909,18 +880,12 @@ export class NotebooksApp extends LitElement {
       :host {
         display: flex;
         flex: 1;
+        /* The grab area of the version drawer's divider reaches past the window's edge. */
+        overflow: hidden;
       }
       .title {
         display:flex;
         align-items: center;
-      }
-      .back-button {
-        color: white;
-        font-size: 22px;
-      }
-      .back-button:hover {
-        background: color-mix(in srgb, currentColor 40%, transparent);
-        border-radius: 50%;
       }
       sl-dialog::part(body) {
         padding-top: 0;
@@ -941,12 +906,9 @@ export class NotebooksApp extends LitElement {
         font-size: 80%;
         padding: 5px;
       }
+      .about-button,
       .settings-button {
         font-size: 22px;
-      }
-      .settings-button:hover {
-        background: color-mix(in srgb, currentColor 40%, transparent);
-        border-radius: 50%;
       }
       .about-head {
         display: flex;

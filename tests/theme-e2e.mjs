@@ -113,10 +113,6 @@ async function main() {
       const r = JSON.parse(await A.eval(`window.__audit(${min})`));
       check(r.texts > 3 && r.low.length === 0, `${view}, ${name}: ${r.texts} texts are readable ${r.low.slice(0, 12).join(' | ')}`);
       if (hints?.colorScheme === 'dark') check(r.white.length === 0, `${view}, ${name}: nothing large stays white ${r.white.slice(0, 12).join(' | ')}`);
-      const bar = JSON.parse(await A.eval(`(() => { const footer = window.__cls('footer'); if (!footer) return 'null'; const s = getComputedStyle(footer); const probe = document.body.appendChild(document.createElement('div')); const of = v => { probe.style.background = v; return getComputedStyle(probe).backgroundColor; }; const out = { bar: s.backgroundColor, note: of('var(--sl-color-neutral-0)'), page: of('var(--nb-page-bg, #ededed)') }; probe.remove(); return JSON.stringify(out); })()`));
-      // Only the rendered view has no footer.
-      check(!!bar === (view !== 'rendered'), `${view}, ${name}: the footer is ${bar ? 'there' : 'not there'}`);
-      if (bar) check(bar.bar !== bar.note && bar.bar !== bar.page, `${view}, ${name}: the footer differs from the note and the page (${bar.bar})`);
       await shot(A, `theme-${view.replace(/ /g, '-')}-${name}`);
     }
   };
