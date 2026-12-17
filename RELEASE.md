@@ -133,6 +133,33 @@ Moss reads the time from the Weave API 0.7.0-rc.7 and later. The results from
 Notebooks are now in order of time, with the most recent first. Before, notes
 with a match in the title came first.
 
+## Moss theme and diagrams
+
+Version 0.9.4 ships as a UI-only release on the 0.9.0 line.
+
+- Notebooks follows the Moss theme: light or dark, and the colors of the theme.
+  Outside Moss it stays light.
+- A `mermaid` code block in a markdown note is drawn as a diagram, in the
+  preview and in the rendered view. An earlier version, and the rich text
+  editor, show the block as code. The library adds about 1.5 MB to the
+  compressed app. It loads only when a note has a diagram.
+- Tables in rendered markdown have borders and a shaded header.
+- The bar at the bottom is gone, so an open note has the full height. Create
+  Note is at the top left of the list, About and Settings at the top right.
+- The archive button is larger and shows an archive box. An archived note has an
+  Unarchive button.
+- An archived note opens from the list to read only. It shows the last saved
+  text of the note's main workspace and does not join the note's session.
+
+Fixes:
+
+- In the split view, a comment or suggestion goes to the text that was selected.
+  Before, it could go to a different section.
+- The preview highlights the right passage when a note repeats the same words.
+- The first comment opens the comment margin without scrolling its card out of
+  view.
+- The rich text editor has one scroll bar.
+
 ## Each release: cut a webhapp
 
 1. Bump `version` in `ui/package.json` (must be higher than the installed

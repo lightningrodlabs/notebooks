@@ -85,6 +85,7 @@ import type { Reveal } from "./search";
 import { TextEditorState } from "./grammar";
 import { exportComments } from "./comments/export";
 import { NotificationWatcher } from "./notification-watcher";
+import { applyHints } from "./theme";
 import { Preferences, getPreferences, setPreferences } from "./preferences";
 import logo from "../../notebooks.svg";
 import { NoteIndex, noteIndexContext } from "./note-index";
@@ -119,6 +120,11 @@ type View =
   }
   | {
     type: "rendered-note";
+    noteHash: EntryHash;
+  }
+  | {
+    /** An archived note, to read: it does not join the note's session. */
+    type: "archived-note";
     noteHash: EntryHash;
   }
   | {
@@ -169,14 +175,15 @@ export class NotebooksApp extends LitElement {
   @query('#settings')
   private _settings!: SlDialog;
 
+  @query("#about-dialog")
+  private _aboutDialog!: SlDialog;
+
   @query("#file-input")
   _fileInput!: HTMLElement
 
   @query("#markdown-dialog")
   _markdownDialog!: SlDialog
 
-  @query("#about-dialog")
-  _aboutDialog!: SlDialog
 
   @query("#create-title")
   _createTitle!: SlInput
@@ -213,6 +220,9 @@ export class NotebooksApp extends LitElement {
     let tokenResp;
     if (isWeaveContext()) {
       weaveClient = await WeaveClient.connect(appletServices);
+      // Notebooks follows the Moss theme, and each change of it, in every view.
+      applyHints(document.documentElement, weaveClient.getUiHints());
+      weaveClient.onUiHintsChange((hints) => applyHints(document.documentElement, hints));
 
       // Then handle all the different types of views that you offer
       switch (weaveClient.renderInfo.type) {
@@ -545,6 +555,22 @@ export class NotebooksApp extends LitElement {
         </syn-document-context>
       `;
     }
+    if (this.view.type === "archived-note") {
+      return html`
+        <div class="column" style="flex: 1;">
+          <div class="archived-bar">
+            <sl-button circle title=${msg("Back to the notes")} @click=${() => { this.view = { type: "main" } }}>
+              <sl-icon .src=${wrapPathInSvg(mdiArrowLeft)} label=${msg("Back to the notes")}></sl-icon>
+            </sl-button>
+            <span class="archived-label">${msg("Archived")}</span>
+            <span>${msg("Read only. To edit this note, unarchive it in the list.")}</span>
+          </div>
+          <syn-document-context .documentstore=${this._synStore.documents.get(this.view.noteHash)!}>
+            <rendered-note anyStyle style="flex: 1;"></rendered-note>
+          </syn-document-context>
+        </div>
+      `;
+    }
     if (this.view.type === "note" || this.view.type === "standalone-note") {
       const documentStore = this._synStore.documents.get(this.view.noteHash)!;
       
@@ -603,19 +629,22 @@ export class NotebooksApp extends LitElement {
                 .tagFilter=${this.tagFilter}
                 @tag-filter-changed=${(e: CustomEvent) => { this.tagFilter = e.detail }}
                 @note-selected=${(e: CustomEvent) => {
-                  this.view = {
-                    type: "note",
-                    noteHash: e.detail.noteHash,
-                    reveal: e.detail.reveal,
-                  };
+                  const { noteHash, reveal, archived } = e.detail;
+                  this.view = archived ? { type: "archived-note", noteHash } : { type: "note", noteHash, reveal };
                 }}
-              ></all-notes>
+              >
+                <sl-button slot="start" class="create-button" variant="primary" @click=${() => this._newNoteDialog.show()}>${msg("Create Note")}</sl-button>
+                <sl-icon-button slot="end" class="about-button" title=${msg("About Notebooks")} label=${msg("About Notebooks")}
+                  .src=${wrapPathInSvg(mdiInformation)} @click=${() => this._aboutDialog.show()}></sl-icon-button>
+                <sl-icon-button slot="end" class="settings-button" title=${msg("Settings")} label=${msg("Settings")}
+                  .src=${wrapPathInSvg(mdiCog)} @click=${() => this._settings.show()}></sl-icon-button>
+              </all-notes>
               `:``}
             </div>
           </div>
         </div>
       </div>
-      ${this.renderNewNoteButton()}
+      ${this.renderNewNoteDialog()}
     `;
   }
 
@@ -649,20 +678,8 @@ export class NotebooksApp extends LitElement {
     this.creatingNote = false;
   }
 
-  renderNewNoteButton() {
-    return html`<sl-button
-        variant="primary"
-        style="
-      margin: 16px;
-      position: absolute;
-      right: 0;
-      bottom: 0;
-    "
-        @click=${() => this._newNoteDialog.show()}
-      >
-        ${msg("Create Note")}
-      </sl-button>
-      <sl-dialog .label=${msg("Create Note")} id="new-note-dialog"
+  renderNewNoteDialog() {
+    return html`<sl-dialog .label=${msg("Create Note")} id="new-note-dialog"
         @sl-show=${() => {
             (this.shadowRoot?.getElementById("note-type") as any).value = getPreferences().newNoteType
           }}
@@ -715,29 +732,6 @@ export class NotebooksApp extends LitElement {
         >${this._myProfile.value.value?.entry.nickname}</span
       >
     </div>`;
-  }
-
-  renderFooter() {
-    const buttons = html`
-    <div style="display:flex;align-items:center;margin-right:${isWeaveContext()? "0px": "40px"};">
-      <sl-icon-button 
-        style="color:white;"
-        .src=${wrapPathInSvg(mdiInformation)}
-        @click=${() => {
-          this._aboutDialog.show()
-        }}>
-        </sl-icon-button>
-      <sl-icon-button style="color:white;" class="settings-button" .src=${wrapPathInSvg(mdiCog)} @click=${() => { this._settings.show() }}></sl-icon-button>
-      </div>
-`
-
-    return html`
-    <div style="height: 40px; background-color: #0c4a6e; display:flex;align-items:center;">
-      <h3 style="color:white;margin-left:10px;">${msg("Notebooks")} 
-      </h3>
-        ${buttons}
-    </div>
-    `
   }
 
   @state()
@@ -872,12 +866,11 @@ export class NotebooksApp extends LitElement {
           </div>
       </sl-dialog>
       <div class="column" style="flex: 1; display: flex;">
-        <div class="fill row" style="width: 100vw; height: 100%;">
+        <div class="fill row" style="width: 100%; height: 100%;">
           <profile-prompt style="flex: 1;">
             ${this.renderContent()}
           </profile-prompt>
         </div>
-        ${this.renderFooter()}
       </div>
     `;
   }
@@ -887,31 +880,35 @@ export class NotebooksApp extends LitElement {
       :host {
         display: flex;
         flex: 1;
+        /* The grab area of the version drawer's divider reaches past the window's edge. */
+        overflow: hidden;
       }
       .title {
         display:flex;
         align-items: center;
       }
-      .back-button {
-        color: white;
-        font-size: 22px;
-      }
-      .back-button:hover {
-        background: #ffffff65;
-        border-radius: 50%;
-      }
       sl-dialog::part(body) {
         padding-top: 0;
       }
+      .archived-bar {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 8px;
+        background: var(--sl-color-neutral-0);
+        color: var(--sl-color-neutral-600);
+        border-bottom: 1px solid var(--sl-color-neutral-200);
+      }
+      .archived-label {
+        background-color: var(--sl-color-neutral-200);
+        color: var(--sl-color-neutral-1000);
+        border-radius: 10px;
+        font-size: 80%;
+        padding: 5px;
+      }
+      .about-button,
       .settings-button {
         font-size: 22px;
-      }
-      .settings-button:hover {
-        background: #ffffff65;
-        border-radius: 50%;
-      }
-      .about {
-        background-color: white;
       }
       .about-head {
         display: flex;
@@ -930,7 +927,7 @@ export class NotebooksApp extends LitElement {
       .settings h4 {
         margin: 20px 0 0 0;
         padding-bottom: 4px;
-        border-bottom: 1px solid #ddd;
+        border-bottom: 1px solid var(--sl-color-neutral-200);
       }
       .settings h4:first-child {
         margin-top: 0;
@@ -947,7 +944,7 @@ export class NotebooksApp extends LitElement {
       }
       .hint {
         font-size: 80%;
-        color: #666;
+        color: var(--sl-color-neutral-600);
         margin-top: 2px;
       }
       .about p {

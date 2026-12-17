@@ -77,10 +77,61 @@ type LocalHistoryEntry = {
   redo: EditorChangePatch;
 };
 
+/** CodeMirror's own light colors, as theme colors; adopted into its shadow root, after its style sheet. */
+const codeMirrorTheme = css`
+  .CodeMirror {
+    background: var(--sl-color-neutral-0);
+    color: var(--sl-color-neutral-1000);
+  }
+  .CodeMirror-scrollbar-filler,
+  .CodeMirror-gutter-filler {
+    background-color: var(--sl-color-neutral-0);
+  }
+  .CodeMirror-gutters {
+    background-color: var(--sl-color-neutral-50);
+    border-right-color: var(--sl-color-neutral-200);
+  }
+  .CodeMirror-linenumber {
+    color: var(--sl-color-neutral-500);
+  }
+  .CodeMirror-cursor {
+    border-left-color: currentColor;
+  }
+  .CodeMirror-selected {
+    background: var(--nb-selection, #d9d9d9);
+  }
+  .CodeMirror-focused .CodeMirror-selected,
+  .CodeMirror-line::selection,
+  .CodeMirror-line > span::selection,
+  .CodeMirror-line > span > span::selection {
+    background: var(--nb-selection, #d7d4f0);
+  }
+  .cm-s-default .cm-header { color: var(--nb-code-blue, blue); }
+  .cm-s-default .cm-quote { color: var(--nb-code-green, #090); }
+  .cm-s-default .cm-keyword { color: var(--nb-code-purple, #708); }
+  .cm-s-default .cm-atom { color: var(--nb-code-purple, #219); }
+  .cm-s-default .cm-number { color: var(--nb-code-green, #164); }
+  .cm-s-default .cm-def { color: var(--nb-code-blue, #00f); }
+  .cm-s-default .cm-variable-2 { color: var(--nb-code-teal, #05a); }
+  .cm-s-default .cm-variable-3 { color: var(--nb-code-green, #085); }
+  .cm-s-default .cm-type { color: var(--nb-code-green, #085); }
+  .cm-s-default .cm-comment { color: var(--nb-code-orange, #a50); }
+  .cm-s-default .cm-string { color: var(--nb-code-red, #a11); }
+  .cm-s-default .cm-string-2 { color: var(--nb-code-orange, #f50); }
+  .cm-s-default .cm-meta { color: var(--nb-code-gray, #555); }
+  .cm-s-default .cm-qualifier { color: var(--nb-code-gray, #555); }
+  .cm-s-default .cm-builtin { color: var(--nb-code-purple, #30a); }
+  .cm-s-default .cm-tag { color: var(--nb-code-green, #170); }
+  .cm-s-default .cm-attribute { color: var(--nb-code-blue, #00c); }
+  .cm-s-default .cm-link { color: var(--nb-code-blue, #00c); }
+  .cm-s-default .cm-error { color: var(--nb-code-red, #f00); }
+`;
+
 /** The revealed search hit's highlight; adopted into CodeMirror's shadow root. */
 const searchHitStyles = css`
   .nb-search-hit {
     background: #fde68a;
+    color: #1a1a1a;
     border-radius: 2px;
   }
 `;
@@ -189,6 +240,9 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
   /** Card to focus once the margin is on screen (it may only appear after the shell re-renders). */
   private _pendingFocus: string | null = null;
 
+  /** Card to scroll into view, without focus, after the margin opened. */
+  private _pendingShow: string | null = null;
+
   /** A search hit to select and scroll to once the note's text is in the editor. */
   @property({ type: Object })
   reveal: Reveal | undefined;
@@ -252,6 +306,23 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
 
     this.editor.refresh();
     this.requestUpdate();
+  }
+
+  /**
+   * CodeMirror caches where each line is and measures again only when the window
+   * resizes. The comment margin and the split view's divider also change the
+   * width, which wraps the text again: without a refresh, a mouse position maps
+   * to the text that was there before.
+   */
+  private watchWidth() {
+    let width = this.textEl.clientWidth;
+    new ResizeObserver(() => {
+      const now = this.textEl.clientWidth;
+      if (now === 0 || now === width) return; // 0: hidden
+      width = now;
+      this.refreshEditor();
+      this.updateAddButton({ anchor: this.editor.getCursor('anchor'), head: this.editor.getCursor('head') });
+    }).observe(this.textEl);
   }
 
   focusEditor() {
@@ -447,17 +518,25 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
     if (changed.has('slice') && this.editor) this.bindSlice();
     if (changed.has('suggesting')) this.emitHistoryState();
     this.applyReveal();
-    if (this._pendingFocus && this.marginEl) {
-      this.marginEl.focusCard(this._pendingFocus);
-      this._pendingFocus = null;
+    if (this.comments.marginRendered(this.rowEl, this.textEl, () => this.editor?.refresh())) {
+      // The cards' anchors are from before the text wrapped again: show the card after the next render.
+      if (!this._pendingFocus) this._pendingShow = this.comments.activeId;
+      this.requestUpdate();
+      return;
     }
+    if (this.marginEl) {
+      if (this._pendingFocus) this.marginEl.focusCard(this._pendingFocus);
+      else if (this._pendingShow) this.marginEl.showCard(this._pendingShow);
+    }
+    if (this.marginEl) this._pendingFocus = null;
+    this._pendingShow = null;
   }
 
   firstUpdated() {
     // CodeMirror draws inside <wc-codemirror>'s own shadow root, where this
-    // element's styles do not reach: give it the comment and search highlight styles.
+    // element's styles do not reach: give it the theme, comment and search highlight styles.
     const cmRoot = this.editorEl.shadowRoot as ShadowRoot | null;
-    const sheets = [commentStyles.styleSheet, searchHitStyles.styleSheet].filter((x): x is CSSStyleSheet => !!x);
+    const sheets = [codeMirrorTheme.styleSheet, commentStyles.styleSheet, searchHitStyles.styleSheet].filter((x): x is CSSStyleSheet => !!x);
     if (cmRoot) cmRoot.adoptedStyleSheets = [...cmRoot.adoptedStyleSheets, ...sheets];
     this.editor = this.editorEl.editor;
     this.editor.setOption('lineWrapping', true)
@@ -469,6 +548,7 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
     }, 500);
 
     this.bindSlice();
+    this.watchWidth();
 
     this.editor.on('beforeChange', (_:any, e: TextEditorChange) => {
       if (e.origin === 'setValue') return;
@@ -638,34 +718,65 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
     }
     const a = this.editor.indexFromPos(range.anchor);
     const h = this.editor.indexFromPos(range.head);
-    // No button on the selection that just got a comment: it comes back when the selection changes.
-    const done = this._commentedSelection;
-    if (a === h || (done && done.from === Math.min(a, h) && done.to === Math.max(a, h))) {
+    // No button on a dismissed selection: it comes back when the selection changes.
+    const done = this._dismissedSelection;
+    if (done && done.from === Math.min(a, h) && done.to === Math.max(a, h)) {
       this._addButton = null;
       return;
     }
-    this._commentedSelection = null;
+    this._dismissedSelection = null;
+    if (a === h) {
+      this._addButton = null;
+      return;
+    }
     const end = a > h ? range.anchor : range.head;
     const coords = this.editor.charCoords(end, 'window');
     this._addButton = placeAddButton(coords, this.textEl.getBoundingClientRect(), this.textEl.scrollTop, this.textEl.scrollLeft);
   }
 
-  /** The selection the last comment was made on. */
-  private _commentedSelection: { from: number; to: number } | null = null;
+  /** The selection that must not show the button: it just got a comment, or the user went on to the preview. */
+  private _dismissedSelection: { from: number; to: number } | null = null;
+
+  /** Hide "+ Comment" until the selection changes. */
+  dismissAddButton() {
+    this._dismissedSelection = this.commentSelection();
+    this._addButton = null;
+  }
 
   private addCommentFromSelection() {
-    this._commentedSelection = this.commentSelection();
     const id = this.comments.createFromSelection();
-    this._addButton = null;
+    this.dismissAddButton();
     if (!id) return;
     this._pendingFocus = id;
     this.requestShowComments();
     this.requestUpdate();
   }
 
+  /**
+   * Whether a mouse button is down on the text. A press can open the margin (on
+   * commented text) or close it (it drops an empty new comment). Either wraps
+   * the text again under the pointer, so it waits for the release.
+   */
+  @state() private _pressing = false;
+
+  private _marginShown = false;
+
+  private onPress() {
+    this._pressing = true;
+    const release = () => {
+      this._pressing = false;
+      window.removeEventListener('pointerup', release, true);
+      window.removeEventListener('pointercancel', release, true);
+    };
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
+  }
+
   private renderMargin() {
     const c = this.comments;
-    if (!this.showComments || c.total === 0) return html``;
+    if (!this._pressing) this._marginShown = this.showComments && c.total > 0;
+    c.marginWillRender(this._marginShown, this.rowEl, this.textEl);
+    if (!this._marginShown) return html``;
     return commentMarginTemplate(c, this.people(), this.nameOf);
   }
 
@@ -746,13 +857,14 @@ export class SynMarkdownEditor extends LitElement implements CommentsHost {
     return html`
       <div class="nb-row">
       <div class="nb-text"
-        style="position: relative; overflow: auto; flex: 1; background-color: white;"
+        style="position: relative; overflow: auto; flex: 1; background-color: var(--sl-color-neutral-0);"
       >
         <wc-codemirror
           id="editor"
           mode="markdown"
           style="height: auto;"
           viewport-margin="infinity"
+          @pointerdown=${() => this.onPress()}
         >
         </wc-codemirror>
 

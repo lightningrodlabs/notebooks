@@ -15,7 +15,6 @@
         margin: 0;
         padding: 0;
         font-family: sans-serif;
-        background-color: #ededed;
         height: 100%;
       }
       body {
@@ -23,9 +22,9 @@
       }
 
       .ProseMirror-prompt {
-        background: white;
+        background: var(--sl-panel-background-color);
         padding: 5px 10px 5px 15px;
-        border: 1px solid silver;
+        border: 1px solid var(--sl-color-neutral-300);
         position: fixed;
         border-radius: 3px;
         z-index: 11;
@@ -36,12 +35,13 @@
         margin: 0;
         font-weight: normal;
         font-size: 100%;
-        color: #444;
+        color: var(--sl-color-neutral-700);
       }
 
       .ProseMirror-prompt input[type="text"],
       .ProseMirror-prompt textarea {
-        background: #eee;
+        background: var(--sl-color-neutral-100);
+        color: inherit;
         border: none;
         outline: none;
       }
@@ -53,7 +53,7 @@
       .ProseMirror-prompt-close {
         position: absolute;
         left: 2px; top: 1px;
-        color: #666;
+        color: var(--sl-color-neutral-600);
         border: none; background: transparent; padding: 0;
       }
 
@@ -64,6 +64,7 @@
 
       .ProseMirror-invalid {
         background: #ffc;
+        color: #1a1a1a;
         border: 1px solid #cc7;
         border-radius: 4px;
         padding: 5px 10px;
@@ -93,7 +94,7 @@
     <notebooks-app style="flex: 1"></notebooks-app>
 
     <script type="module">
-      import "@shoelace-style/shoelace/dist/themes/light.css";
+      import "./src/shoelace-theme.ts";
       import "./src/notebooks-app.ts";
       import 'highlight.js/styles/github.css';
     </script>

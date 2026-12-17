@@ -29,10 +29,12 @@ import {
   TextEditorEphemeralState,
   TextEditorState,
 } from "../grammar";
-import { textOf } from "../text";
+import { stripFrontMatter, textOf } from "../text";
 import { commentsView } from "../comments/model";
 import { clearRendered, paintRendered, renderedHighlightStyles } from "../comments/rendered-highlights";
 import { NoteMeta } from "../types.js";
+import { markdownStyles } from "./markdown-styles";
+import "./mermaid-diagram";
 
 const WORKSPACE_NOT_FOUND = "The requested workspace was not found";
 
@@ -49,6 +51,10 @@ export class RenderedNote extends LitElement {
 
   @property()
   workspaceName: string = "main";
+
+  /** Show rich text notes too, as their text renders. Moss's rendered view is for markdown notes only. */
+  @property({ type: Boolean })
+  anyStyle = false;
 
   _meta = new StoreSubscriber(
     this,
@@ -144,10 +150,8 @@ export class RenderedNote extends LitElement {
       case "complete":
         const state = this._state.value.value;
         if (!state) return this.renderLoading();
-        if (
-          this._meta.value.status === "complete" &&
-          this._meta.value.value.editorType === "richtext"
-        )
+        const richtext = this._meta.value.status === "complete" && this._meta.value.value.editorType === "richtext";
+        if (richtext && !this.anyStyle)
           return html`<div class="column center-content" style="flex: 1;">
             <span class="placeholder"
               >${msg(
@@ -155,12 +159,13 @@ export class RenderedNote extends LitElement {
               )}</span
             >
           </div>`;
+        const text = textOf(this._doc.value.status === "complete" && this._doc.value.value ? this._doc.value.value : state, 'original');
         return html`
           <div class="flex-scrollable-parent">
             <div class="flex-scrollable-container">
               <div class="flex-scrollable-y">
                 <div class="markd">
-                  ${unsafeHTML(Marked.parse(textOf(this._doc.value.status === "complete" && this._doc.value.value ? this._doc.value.value : state, 'original')))}
+                  ${unsafeHTML(Marked.parse(richtext ? stripFrontMatter(text) : text))}
                 </div>
               </div>
             </div>
@@ -180,6 +185,7 @@ export class RenderedNote extends LitElement {
   static styles = [
     sharedStyles,
     renderedHighlightStyles,
+    markdownStyles,
     css`
       :host {
         display: flex;
@@ -188,14 +194,12 @@ export class RenderedNote extends LitElement {
       .markd {
         display: block;
         word-wrap: normal;
-        background-color: white;
+        background-color: var(--sl-color-neutral-0);
         padding: 16px;
         min-height: 100%;
         box-sizing: border-box;
       }
 
-      /* loaded from https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/vs.min.css */
-      pre code.hljs{display:block;overflow-x:auto;padding:1em}code.hljs{padding:3px 5px}.hljs{background:#fff;color:#000}.hljs-comment,.hljs-quote,.hljs-variable{color:green}.hljs-built_in,.hljs-keyword,.hljs-name,.hljs-selector-tag,.hljs-tag{color:#00f}.hljs-addition,.hljs-attribute,.hljs-literal,.hljs-section,.hljs-string,.hljs-template-tag,.hljs-template-variable,.hljs-title,.hljs-type{color:#a31515}.hljs-deletion,.hljs-meta,.hljs-selector-attr,.hljs-selector-pseudo{color:#2b91af}.hljs-doctag{color:grey}.hljs-attr{color:red}.hljs-bullet,.hljs-link,.hljs-symbol{color:#00b0e8}.hljs-emphasis{font-style:italic}.hljs-strong{font-weight:700}
     `,
   ];
 }

@@ -11,8 +11,9 @@ import "@shoelace-style/shoelace/dist/components/card/card.js";
 import "@shoelace-style/shoelace/dist/components/relative-time/relative-time.js";
 import "@shoelace-style/shoelace/dist/components/skeleton/skeleton.js";
 import "@shoelace-style/shoelace/dist/components/checkbox/checkbox.js";
-import { mdiDelete, mdiRestore } from "@mdi/js";
-import { decodeHashFromBase64, EntryHash } from "@holochain/client";
+import "@shoelace-style/shoelace/dist/components/button/button.js";
+import { mdiArchive } from "@mdi/js";
+import { decodeHashFromBase64 } from "@holochain/client";
 import SlCheckbox from "@shoelace-style/shoelace/dist/components/checkbox/checkbox.js";
 import { SortDirection } from "./column-label.js";
 import "@shoelace-style/shoelace/dist/components/spinner/spinner.js";
@@ -177,12 +178,14 @@ export class AllNotes extends LitElement {
     if (more) this.moreObserver.observe(more)
   }
 
-  openNote(noteHash: EntryHash, reveal?: SearchPick["reveal"]) {
+  /** The app opens an archived note to read only. `hash` is an EntryHashB64. */
+  openNote(hash: string, reveal?: SearchPick["reveal"]) {
+    const archived = this.noteRows.some(n => n.hash === hash && n.archived)
     this.dispatchEvent(
       new CustomEvent("note-selected", {
         bubbles: true,
         composed: true,
-        detail: { noteHash, reveal },
+        detail: { noteHash: decodeHashFromBase64(hash), reveal, archived },
       })
     )
   }
@@ -250,7 +253,11 @@ export class AllNotes extends LitElement {
     const createDate = new Date(note.created)
     const modifiedDate = note.modified ? new Date(note.modified) : undefined
     const title = note.title
-    const open = () => this.openNote(decodeHashFromBase64(note.hash))
+    const open = () => this.openNote(note.hash)
+    const toggle = (e: MouseEvent) => {
+      e.stopPropagation()
+      this.toggleArchived(note)
+    }
     return html`
         <div
           class="note-row"
@@ -282,14 +289,11 @@ export class AllNotes extends LitElement {
           <span class="note-author">
             <agent-avatar .agentPubKey=${decodeHashFromBase64(note.author)}></agent-avatar>
           </span>
-          <span class="note-controls"> 
-          <sl-icon-button 
-          .src=${wrapPathInSvg(note.archived ? mdiRestore : mdiDelete)}
-          @click=${(e:MouseEvent) => {
-            e.stopPropagation()
-            this.toggleArchived(note)
-          }}>
-          </sl-icon-button>
+          <span class="note-controls" @keypress=${(e: KeyboardEvent) => e.stopPropagation()}>
+          ${note.archived
+            // A word: every common "unarchive" icon is the archive icon with a small arrow turned round.
+            ? html`<sl-button size="small" @click=${toggle}>${msg("Unarchive")}</sl-button>`
+            : html`<sl-icon-button title=${msg("Archive")} label=${msg("Archive")} .src=${wrapPathInSvg(mdiArchive)} @click=${toggle}></sl-icon-button>`}
           </span>
 
         </div>
@@ -324,8 +328,9 @@ export class AllNotes extends LitElement {
     const rows = this.doSort([...this.shownRows])
 
     return html`
-      <div class="notes">
-        <div style="display:flex;width:100%;align-items:center;gap:16px;margin-bottom:10px">
+      <div class="notes ${this.showArchived ? "with-archived" : ""}">
+        <div class="toolbar">
+          <slot name="start"></slot>
           ${this.error ? html`
           <display-error
             .headline=${msg("Error fetching notes")}
@@ -354,8 +359,9 @@ export class AllNotes extends LitElement {
             .placeholder=${msg("Search notes")}
             .sources=${this.searchSources()}
             .bounds=${() => this.closest(".flex-scrollable-container")?.getBoundingClientRect()}
-            @search-pick=${(e: CustomEvent<SearchPick>) => this.openNote(decodeHashFromBase64(e.detail.id), e.detail.reveal)}
+            @search-pick=${(e: CustomEvent<SearchPick>) => this.openNote(e.detail.id, e.detail.reveal)}
           ></search-box>
+          <div class="end"><slot name="end"></slot></div>
         </div>
         <div class="notes-row notes-header">
           <span class="note-title"> 
@@ -425,6 +431,22 @@ export class AllNotes extends LitElement {
         flex: 1; 
         min-width: 0;
       }
+      /* In view while the list scrolls under it. */
+      .toolbar {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 8px 0;
+        margin: -8px 0 2px;
+        background: var(--nb-page-bg, #ededed);
+      }
+      .end {
+        display: flex;
+        align-items: center;
+      }
       /* Narrow: drop the Created and Style columns so the rest fit. */
       @media (max-width: 860px) {
         .note-created, .note-style {
@@ -433,7 +455,7 @@ export class AllNotes extends LitElement {
       }
       .notes-header {
         display:flex; align-items:center; justify-content: space-between;
-        border-bottom: solid 1px #999;
+        border-bottom: solid 1px var(--sl-color-neutral-400);
         width: 100%;
         font-weight: bold;
       }
@@ -442,7 +464,7 @@ export class AllNotes extends LitElement {
         display:flex; align-items:center; justify-content: space-between;
         padding:5px; 
         width:100%; 
-        border-bottom: solid 1px #ccc;
+        border-bottom: solid 1px var(--sl-color-neutral-300);
       }
       .note-style {
         display:flex;
@@ -451,7 +473,7 @@ export class AllNotes extends LitElement {
         justify-content:flex-start;
       }
       .note-row:hover {
-        box-shadow: 1px 1px 8px #a7a7a7;
+        box-shadow: 1px 1px 8px var(--sl-color-neutral-400);
       }
       .note-title {
         flex: 1;
@@ -470,19 +492,25 @@ export class AllNotes extends LitElement {
       }
       .note-controls {
         display:flex;
-        width:20px;
+        width: 40px;
+        margin-left: 4px;
         justify-content:center;
+        font-size: 24px;
+      }
+      /* Room for the Unarchive button, in every row so the columns line up. */
+      .with-archived .note-controls {
+        width: 92px;
       }
       .loading {
         display: flex;
         align-items: center;
         gap: 6px;
-        color: #666;
+        color: var(--sl-color-neutral-600);
       }
       .more {
         padding: 12px;
         text-align: center;
-        color: #666;
+        color: var(--sl-color-neutral-600);
       }
       .row-tag {
         margin-left: 6px;
@@ -493,7 +521,7 @@ export class AllNotes extends LitElement {
         overflow-y: auto;
       }
       .archived {
-        background-color: lightgray;
+        background-color: var(--sl-color-neutral-200);
         border-radius: 10px;
         font-size:80%;
         padding:5px;

@@ -124,6 +124,9 @@ function buildSuggestDecorations(doc: PMNode, specs: SuggestDecoSpec[]): Decorat
  * A ProseMirror-based collaborative editor that integrates directly with Holochain Syn.
  * Works like syn-md-editor but uses ProseMirror for rich text editing.
  */
+/** Height kept free above the caret for the menu bar, px. */
+const MENU_SPACE = 32;
+
 @customElement('syn-pm-editor')
 export class SynPmEditor extends LitElement implements CommentsHost {
   @property({ type: Object })
@@ -215,6 +218,9 @@ export class SynPmEditor extends LitElement implements CommentsHost {
 
   /** Card to focus once the margin is on screen (it may only appear after the shell re-renders). */
   private _pendingFocus: string | null = null;
+
+  /** Card to scroll into view, without focus, after the margin opened. */
+  private _pendingShow: string | null = null;
 
   /** A search hit to select and scroll to once the note's text is in the editor. */
   @property({ type: Object })
@@ -373,20 +379,17 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     const state = EditorState.create({ schema: this.schema, doc, plugins: this.pluginsForMode(plugins) });
 
     // Create view
-    this.view = new EditorView(this.editorEl, { state, dispatchTransaction: tr => this.dispatchToView(tr) });
+    this.view = new EditorView(this.editorEl, {
+      state,
+      dispatchTransaction: tr => this.dispatchToView(tr),
+      // Keep the caret clear of the menu bar, which stays at the top of the pane.
+      scrollThreshold: { top: MENU_SPACE, right: 0, bottom: 0, left: 0 },
+      scrollMargin: { top: MENU_SPACE + 5, right: 5, bottom: 5, left: 5 },
+    });
 
     // Subscribe to Syn changes
     this.subscribeToSynChanges();
     
-    // Listen for scroll events on the ProseMirror DOM to update cursor positions
-    this.view.dom.addEventListener('scroll', () => {
-      this.requestUpdate();
-    });
-    // Also listen on the editor container in case scroll happens there
-    this.editorEl.addEventListener('scroll', () => {
-      this.requestUpdate();
-    });
-
     setTimeout(() => this.view?.focus(), 100);
   }
 
@@ -422,7 +425,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
   private createMenuPlugin(): Plugin {
     this._menuSuggesting = this.suggesting;
     this.menuPlugin = menuBar({
-      floating: true,
+      floating: false, // sticky, see the styles
       content: editorMenu(this.schema, { undo: this.undoCommand, redo: this.redoCommand }, !this.suggesting),
     });
     return this.menuPlugin;
@@ -679,7 +682,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     this._commentedSelection = null;
     try {
       const coords = this.view.coordsAtPos(this.view.state.selection.to);
-      const container = this.editorEl.parentElement as HTMLElement; // .editor-container, the scrolling box the button is positioned in
+      const container = this.editorEl.parentElement as HTMLElement; // .editor-container, the box the button is positioned in
       this._addButton = placeAddButton(coords, container.getBoundingClientRect(), container.scrollTop, container.scrollLeft);
     } catch (e) {
       this._addButton = null;
@@ -704,15 +707,25 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     if (changed.has('slice') && this.view) this.subscribeToSynChanges();
     if (changed.has('suggesting')) this.applyModeToMenu();
     this.applyReveal();
-    if (this._pendingFocus && this.marginEl) {
-      this.marginEl.focusCard(this._pendingFocus);
-      this._pendingFocus = null;
+    if (this.comments.marginRendered(this.rowEl, this.view?.dom ?? null)) {
+      // The cards' anchors are from before the text wrapped again: show the card after the next render.
+      if (!this._pendingFocus) this._pendingShow = this.comments.activeId;
+      this.requestUpdate();
+      return;
     }
+    if (this.marginEl) {
+      if (this._pendingFocus) this.marginEl.focusCard(this._pendingFocus);
+      else if (this._pendingShow) this.marginEl.showCard(this._pendingShow);
+    }
+    if (this.marginEl) this._pendingFocus = null;
+    this._pendingShow = null;
   }
 
   private renderMargin() {
     const c = this.comments;
-    if (!this.showComments || c.total === 0) return html``;
+    const shown = this.showComments && c.total > 0;
+    c.marginWillRender(shown, this.rowEl, this.view?.dom ?? null);
+    if (!shown) return html``;
     return commentMarginTemplate(c, this.people(), this.nameOf);
   }
 
@@ -1229,7 +1242,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     return html`
       <div class="nb-row">
       <div class="nb-text">
-      <div class="editor-container" style="position: relative; overflow: auto; flex: 1; background-color: white; display: flex; flex-direction: column;">
+      <div class="editor-container" style="position: relative; flex: 1; background-color: var(--sl-color-neutral-0); display: flex; flex-direction: column;">
         <div id="editor"></div>
         ${Object.entries(this._delayedCursors)
           .filter(([pubKeyB64, _]) => pubKeyB64 !== encodeHashToBase64(this.slice.myPubKey))
@@ -1284,6 +1297,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
   static styles = [commentStyles, css`
     .nb-search-hit {
       background: #fde68a;
+      color: #1a1a1a;
       border-radius: 2px;
     }
     :host {
@@ -1300,11 +1314,12 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     #editor {
       flex: 1;
       padding: 10px;
-      overflow: auto;
+      display: flex;
+      flex-direction: column;
       margin: 0 !important;
       padding: 0 !important;
       box-sizing: border-box;
-      border: 1px solid #ddd;
+      border: 1px solid var(--sl-color-neutral-200);
     }
     
     .ProseMirror {
@@ -1332,7 +1347,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     .ProseMirror [draggable][contenteditable=false] { user-select: text }
 
     .ProseMirror-selectednode {
-      outline: 2px solid #8cf;
+      outline: 2px solid var(--sl-color-primary-500);
     }
 
     /* Make sure li selections wrap around markers */
@@ -1346,7 +1361,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
       position: absolute;
       left: -32px;
       right: -2px; top: -2px; bottom: -2px;
-      border: 2px solid #8cf;
+      border: 2px solid var(--sl-color-primary-500);
       pointer-events: none;
     }
 
@@ -1386,7 +1401,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     }
 
     .ProseMirror-menuseparator {
-      border-right: 1px solid #ddd;
+      border-right: 1px solid var(--sl-color-neutral-200);
       margin-right: 3px;
     }
 
@@ -1428,9 +1443,9 @@ export class SynPmEditor extends LitElement implements CommentsHost {
 
     .ProseMirror-menu-dropdown-menu, .ProseMirror-menu-submenu {
       position: absolute;
-      background: white;
-      color: #666;
-      border: 1px solid #aaa;
+      background: var(--sl-panel-background-color);
+      color: var(--sl-color-neutral-600);
+      border: 1px solid var(--sl-color-neutral-400);
       padding: 2px;
     }
 
@@ -1445,7 +1460,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     }
 
     .ProseMirror-menu-dropdown-item:hover {
-      background: #f2f2f2;
+      background: var(--nb-hover, #f2f2f2);
     }
 
     .ProseMirror-menu-submenu-wrap {
@@ -1472,7 +1487,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     }
 
     .ProseMirror-menu-active {
-      background: #eee;
+      background: var(--sl-color-neutral-200);
       border-radius: 4px;
     }
 
@@ -1487,13 +1502,13 @@ export class SynPmEditor extends LitElement implements CommentsHost {
     .ProseMirror-menubar {
       border-top-left-radius: inherit;
       border-top-right-radius: inherit;
-      position: relative;
+      position: sticky;
       min-height: 1em;
-      color: #666;
+      color: var(--sl-color-neutral-600);
       padding: 1px 6px;
       top: 0; left: 0; right: 0;
-      border-bottom: 1px solid silver;
-      background: white;
+      border-bottom: 1px solid var(--sl-color-neutral-300);
+      background: var(--sl-color-neutral-0);
       z-index: 10;
       -moz-box-sizing: border-box;
       box-sizing: border-box;
@@ -1532,7 +1547,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
       position: absolute;
       top: -2px;
       width: 20px;
-      border-top: 1px solid black;
+      border-top: 1px solid currentColor;
       animation: ProseMirror-cursor-blink 1.1s steps(2, start) infinite;
     }
 
@@ -1557,7 +1572,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
       content: "";
       display: block;
       height: 1px;
-      background-color: silver;
+      background-color: var(--sl-color-neutral-300);
       line-height: 2px;
     }
 
@@ -1568,7 +1583,7 @@ export class SynPmEditor extends LitElement implements CommentsHost {
 
     .ProseMirror blockquote {
       padding-left: 1em;
-      border-left: 3px solid #eee;
+      border-left: 3px solid var(--sl-color-neutral-200);
       margin-left: 0; margin-right: 0;
     }
 
@@ -1590,7 +1605,17 @@ export class SynPmEditor extends LitElement implements CommentsHost {
       padding: 4px 8px 4px 14px;
       line-height: 1.2;
       outline: none;
-      height: calc(100vh - 135px);
+      flex: 1 0 auto;
+      box-sizing: border-box;
+    }
+
+    /* Only the note's pane scrolls. The editor fills it when the note is short,
+       so a click below the text still lands in the editor. */
+    .nb-text,
+    .ProseMirror-menubar-wrapper {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
     }
 
     .ProseMirror p { margin: 0;}

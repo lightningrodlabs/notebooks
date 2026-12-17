@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 /**
- * End-to-end test of the Settings and About dialogs on the real stack
+ * End-to-end test of the list's toolbar and the Settings and About dialogs on the real stack
  * (see harness.mjs).
  *
  *   1. Preferences are saved and applied: the open view of a note, the
  *      type for a new note, the list order and "show archived".
  *   2. "Rebuild the note index" derives every note again.
  *   3. The About dialog shows the icon and the current year.
+ *   4. Create Note, About and the gear are in the list's toolbar, which stays in view,
+ *      and an open note has the full height of the window.
  *
  * Usage:  nix develop --command node tests/settings-e2e.mjs
  * Env:    HEADFUL=1 KEEP=1 SHOTS=<dir for screenshots>
@@ -53,8 +55,17 @@ async function main() {
     await a.importNotebooks(JSON.stringify({ version: '1', notes })); return true; })()`);
   check(await waitUntil(() => A.eval(`window.__titles().length === 3 && window.__idx().status.phase === 'idle'`), 60000, 300, 'rows'), 'the list shows the notes');
 
-  console.log('6. the Settings dialog');
-  await A.eval(`window.__sr().getElementById('settings').show()`);
+  console.log('6. the toolbar and the Settings dialog');
+  await A.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 160, deviceScaleFactor: 1, mobile: false });
+  const bar = JSON.parse(await A.eval(`(async () => { const pane = window.__dq(el => el.classList && el.classList.contains('flex-scrollable-y')); await new Promise(requestAnimationFrame); pane.scrollTop = 1e6; await new Promise(requestAnimationFrame);
+    const at = s => { const e = window.__sr().querySelector(s), b = e.getBoundingClientRect(); const hit = window.__sr().elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return { left: b.left, right: innerWidth - b.right, top: b.top, hit: hit === e }; };
+    return JSON.stringify({ scrolled: pane.scrollTop, create: at('.create-button'), gear: at('.settings-button') }); })()`));
+  check(bar.scrolled > 0 && bar.create.hit && bar.gear.hit && bar.create.top >= 0, `the buttons stay in view when the list scrolls (${JSON.stringify(bar)})`);
+  check(bar.create.left < 40 && bar.gear.right < 40, 'Create Note is at the left and the gear at the right');
+  await A.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 900, deviceScaleFactor: 1, mobile: false });
+  await shot(A, 'list-toolbar');
+  await A.eval(`(window.__sr().querySelector('.settings-button').click(), true)`);
+  check(await waitUntil(() => A.eval(`window.__sr().getElementById('settings').open`), 5000, 50), 'the gear opens Settings');
   await delay(600);
   await shot(A, 'settings');
   const groups = await A.eval(`[...window.__sr().querySelectorAll('#settings sl-radio-group')].map(g => g.value).join()`);
@@ -94,10 +105,24 @@ async function main() {
     return JSON.stringify({ app: window.__app().view.type, note: !!n, view: n ? n._view : null, position: p ? p.position : null }); })()`;
   const opened = await waitUntil(() => A.eval(VIEW).then(v => JSON.parse(v).position === 0), 30000, 300, 'view');
   check(opened, `a note opens in View (${await A.eval(VIEW)})`);
+  const gap = await A.eval(`innerHeight - window.__dq(el => el.tagName === 'MARKDOWN-NOTE').getBoundingClientRect().bottom`);
+  check(Math.abs(gap) < 1, `the note reaches the bottom of the window (${gap}px left)`);
+  const scrolls = `JSON.stringify([document.documentElement.scrollHeight - innerHeight, document.documentElement.scrollWidth - innerWidth])`;
+  const own = await A.eval(scrolls);
+  check(own === '[0,0]', `the page itself does not scroll (${own})`);
+  await shot(A, 'note-full-height');
+  await A.eval(`(() => { const a = window.__app(); a.view = { type: 'standalone-note', noteHash: a.view.noteHash }; return true; })()`);
+  await waitUntil(() => A.eval(`window.__dq(el => el.tagName === 'MARKDOWN-NOTE')?.standalone && !!window.__dq(el => el.tagName === 'SYN-MD-EDITOR')`), 30000, 100, 'the standalone note');
+  const alone = await A.eval(scrolls);
+  check(alone === '[0,0]', `nor with the note in its own pane (${alone})`);
   await A.eval(`window.__app().view = { type: 'main' }`);
+  check(await waitUntil(() => A.eval(`!!window.__sr().querySelector('.create-button')`), 10000, 50), 'the list is back');
+  await A.eval(`(window.__sr().querySelector('.create-button').click(), true)`);
+  check(await waitUntil(() => A.eval(`window.__sr().getElementById('new-note-dialog').open`), 5000, 50), 'Create Note opens its dialog');
+  await A.eval(`window.__sr().getElementById('new-note-dialog').hide()`);
 
   console.log('10. the About dialog');
-  await A.eval(`window.__sr().getElementById('about-dialog').show()`);
+  await A.eval(`(window.__sr().querySelector('.about-button').click(), true)`);
   await delay(600);
   await shot(A, 'about');
   const about = await A.eval(`(() => { const d = window.__sr().getElementById('about-dialog'); const img = d.querySelector('img');

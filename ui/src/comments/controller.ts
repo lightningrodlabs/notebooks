@@ -11,6 +11,7 @@ import { CommentFilter } from './filters';
 import { toCriticMarkup } from './criticmarkup';
 import { SuggestionRange, suggestionRanges } from '../suggestions/ranges';
 import { CommentCounts, countComments } from './counts';
+import { scrollPane } from '../scroll';
 
 export interface MarginCard extends CommentView {
   /** px from the top of the editor row, or null for a comment whose text was deleted. */
@@ -98,6 +99,15 @@ export class CommentsController implements ReactiveController {
 
   private unsubscribe: (() => void) | undefined;
 
+  /** Whether the host last rendered the margin. */
+  private marginShown = false;
+
+  /** The active comment's text and where it was on screen before the margin opened or closed. */
+  private held: { offset: number; y: number } | null = null;
+
+  /** The margin opened or closed in the render that is being applied. */
+  private marginToggled = false;
+
   constructor(private host: CommentsHost) {
     host.addController(this);
   }
@@ -170,6 +180,43 @@ export class CommentsController implements ReactiveController {
     this.host.paint(this.segs, id);
     this.host.paintSuggestions(this.suggestionRanges, id);
     this.host.requestUpdate();
+  }
+
+  /**
+   * Call while rendering, with whether the margin is shown. The margin takes
+   * width from the text, which wraps again: note where the active comment's
+   * text is now, so that `marginRendered` can put it back there. `text` is the
+   * element with the text: its scroll container may be inside `row`.
+   */
+  marginWillRender(shown: boolean, row: HTMLElement | null, text: HTMLElement | null) {
+    if (shown === this.marginShown) return;
+    this.marginShown = shown;
+    this.marginToggled = true;
+    this.held = null;
+    const range = [...this.ranges, ...this.suggestionRanges].find(r => r.id === this.activeId);
+    const pane = text && range ? scrollPane(text) : null;
+    const top = range ? this.host.anchorTop(range.start) : null;
+    if (!row || !range || !pane || top === null) return;
+    const y = row.getBoundingClientRect().top + top;
+    const { top: from, bottom: to } = pane.getBoundingClientRect();
+    if (y >= from && y <= to) this.held = { offset: range.start, y };
+  }
+
+  /**
+   * Call after the render. If the margin opened or closed, scrolls the active
+   * comment's text back to its place and returns true: the cards' anchors are
+   * then out of date. `measure` makes the editor measure its text again.
+   */
+  marginRendered(row: HTMLElement | null, text: HTMLElement | null, measure?: () => void): boolean {
+    if (!this.marginToggled) return false;
+    this.marginToggled = false;
+    measure?.();
+    const { held } = this;
+    this.held = null;
+    const pane = text && held ? scrollPane(text) : null;
+    const top = held ? this.host.anchorTop(held.offset) : null;
+    if (row && held && pane && top !== null) pane.scrollTop += row.getBoundingClientRect().top + top - held.y;
+    return true;
   }
 
   setShowResolved(show: boolean) {

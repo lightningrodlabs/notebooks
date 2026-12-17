@@ -53,7 +53,7 @@ export class DiffViewer extends LitElement {
       overflow-y: scroll;
       position: relative;
       min-height: 0;
-      background: white;
+      background: var(--sl-color-neutral-0);
     }
 
     .custom-diff-view {
@@ -115,27 +115,27 @@ export class DiffViewer extends LitElement {
     }
 
     .diff-line-insert {
-      background-color: #e6ffed;
-      border-left-color: #28a745;
+      background-color: color-mix(in srgb, var(--sl-color-success-600) 15%, transparent);
+      border-left-color: var(--sl-color-success-600);
     }
 
     .diff-line-delete {
-      background-color: #ffeef0;
-      border-left-color: #d73a49;
+      background-color: color-mix(in srgb, var(--sl-color-danger-600) 15%, transparent);
+      border-left-color: var(--sl-color-danger-600);
     }
 
     .diff-line-change {
-      background-color: #fff3cd;
-      border-left-color: #ffc107;
+      background-color: color-mix(in srgb, var(--sl-color-warning-600) 20%, transparent);
+      border-left-color: var(--sl-color-warning-600);
     }
 
     .diff-line-empty {
-      background-color: #f8f9fa;
-      color: #6c757d;
+      background-color: var(--sl-color-neutral-50);
+      color: var(--sl-color-neutral-600);
       font-style: italic;
       text-align: center;
       padding: 12px;
-      border: 1px dashed #dee2e6;
+      border: 1px dashed var(--sl-color-neutral-300);
       border-radius: 4px;
       justify-content: center;
     }
@@ -180,11 +180,11 @@ export class DiffViewer extends LitElement {
     }
 
     .legend-added {
-      background-color: #4caf50;
+      background-color: var(--sl-color-success-600);
     }
 
     .legend-removed {
-      background-color: #f44336;
+      background-color: var(--sl-color-danger-600);
     }
   `;
 

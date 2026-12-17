@@ -48,9 +48,9 @@ export class MentionBox extends LitElement {
   }
 
   /** Focus the textarea, waiting for the first render if it has not happened yet. */
-  focus() {
-    if (this.textarea) this.textarea.focus();
-    else this.updateComplete.then(() => this.textarea?.focus());
+  focus(options?: FocusOptions) {
+    if (this.textarea) this.textarea.focus(options);
+    else this.updateComplete.then(() => this.textarea?.focus(options));
   }
 
   clear() {
@@ -152,6 +152,8 @@ export class MentionBox extends LitElement {
       border-radius: 4px;
       padding: 4px 6px;
       font: inherit;
+      background: var(--sl-input-background-color);
+      color: var(--sl-input-color);
       overflow: hidden;
     }
     .pop {
@@ -163,7 +165,7 @@ export class MentionBox extends LitElement {
       margin: 2px 0 0;
       padding: 4px 0;
       list-style: none;
-      background: white;
+      background: var(--sl-panel-background-color);
       border: 1px solid var(--sl-color-neutral-300);
       border-radius: 4px;
       box-shadow: var(--sl-shadow-medium);
