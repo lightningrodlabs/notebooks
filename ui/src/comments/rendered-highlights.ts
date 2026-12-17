@@ -1,6 +1,6 @@
 import { CSSResult, css } from 'lit';
 import { CommentView } from './model';
-import { Quote, findQuote, makeQuote, stripInlineMarkdown } from './selector';
+import { Quote, compact, findQuote, stripInlineMarkdown } from './selector';
 
 /**
  * Best-effort comment highlights over rendered markdown (where offsets into
@@ -18,7 +18,7 @@ const rangesByOwner = new Map<object, Range[]>();
 /** Include in the styles of any element whose shadow tree is painted. */
 export const renderedHighlightStyles: CSSResult = css`
   ::highlight(nb-comment) {
-    background-color: rgba(255, 213, 79, 0.45);
+    background-color: var(--nb-mark-rendered, rgba(255, 213, 79, 0.45));
   }
 `;
 
@@ -59,20 +59,61 @@ function textRange(container: HTMLElement, start: number, end: number): Range | 
   return null;
 }
 
+const CONTEXT = 32;
+
+/** Source markdown as the compact text its rendering has. */
+const compactSource = (markdown: string) => compact(stripInlineMarkdown(markdown)).text;
+
 /**
- * The quotes to search for in the rendered text. Ranges are raw offsets, so
- * `body` must be the raw body. Suggestions are not comments and are not painted.
+ * The quotes to search for in the rendered text, in document order, as compact
+ * text (see `compact`). `start` is where the quote is expected in the compact
+ * rendered text: it picks the right one of several equal passages. Ranges are
+ * raw offsets, so `body` must be the raw body. Suggestions are not comments and
+ * are not painted, and the text they insert is not in the rendered note.
  */
 export function renderedQuotes(body: string, comments: CommentView[]): Quote[] {
-  return comments.filter(c => c.range && c.kind !== 'suggestion').map(c => {
-    const q = makeQuote(body, c.range!.start, c.range!.end);
-    return {
-      exact: stripInlineMarkdown(q.exact),
-      prefix: stripInlineMarkdown(q.prefix),
-      suffix: stripInlineMarkdown(q.suffix),
-      start: q.start,
-    };
-  });
+  const inserted = comments
+    .flatMap(c => (c.kind === 'suggestion' ? c.suggestion ?? [] : []))
+    .filter(r => r.kind === 'ins')
+    .sort((a, b) => a.start - b.start);
+  let original = '';
+  let pos = 0;
+  for (const r of inserted) {
+    original += body.slice(pos, Math.max(pos, r.start));
+    pos = Math.max(pos, r.end);
+  }
+  original += body.slice(pos);
+  const toOriginal = (offset: number) =>
+    offset - inserted.reduce((n, r) => n + Math.max(0, Math.min(offset, r.end) - r.start), 0);
+
+  const lineStart = (offset: number) => (offset <= 0 ? 0 : original.lastIndexOf('\n', offset - 1) + 1);
+  // Counted line by line from the previous comment, so the note is read once.
+  let counted = 0;
+  let countedTo = 0;
+  return comments
+    .filter(c => c.range && c.kind !== 'suggestion')
+    .map(c => ({ start: toOriginal(c.range!.start), end: toOriginal(c.range!.end) }))
+    .sort((a, b) => a.start - b.start)
+    .map(({ start, end }) => {
+      const line = lineStart(start);
+      counted += compactSource(original.slice(countedTo, line)).length;
+      countedTo = line;
+      return {
+        exact: compactSource(original.slice(start, end)),
+        prefix: compactSource(original.slice(lineStart(start - CONTEXT * 2), start)).slice(-CONTEXT),
+        suffix: compactSource(original.slice(end, end + CONTEXT * 2).replace(/^\]\([^)]*\)/, '')).slice(0, CONTEXT),
+        start: counted + compactSource(original.slice(line, start)).length,
+      };
+    });
+}
+
+/** Finds each comment in the rendered text; a comment that is not found is left out. */
+export function findRendered(rendered: string, body: string, comments: CommentView[]): Array<{ start: number; end: number }> {
+  const { text, offsets } = compact(rendered);
+  return renderedQuotes(body, comments)
+    .map(q => findQuote(text, q))
+    .filter((hit): hit is { start: number; end: number } => !!hit)
+    .map(hit => ({ start: offsets[hit.start], end: offsets[hit.end - 1] + 1 }));
 }
 
 /** `body` is the raw body (`textOf(doc)`), the text the comment ranges index. */
@@ -80,10 +121,8 @@ export function paintRendered(owner: object, container: HTMLElement | null, body
   if (!registry()) return;
   const ranges: Range[] = [];
   if (container) {
-    const text = container.textContent ?? '';
-    for (const q of renderedQuotes(body, comments)) {
-      const hit = findQuote(text, q);
-      const r = hit ? textRange(container, hit.start, hit.end) : null;
+    for (const hit of findRendered(container.textContent ?? '', body, comments)) {
+      const r = textRange(container, hit.start, hit.end);
       if (r) ranges.push(r);
     }
   }

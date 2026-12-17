@@ -73,6 +73,7 @@ import {
   TextEditorState,
 } from "../grammar";
 import { stripFrontMatter, textOf } from "../text";
+import { markdownStyles } from "./markdown-styles";
 import { roundTrips } from "../pm-markdown";
 import { nextRoundTripGate } from "../suggestions/round-trip-gate";
 import { tagsOf } from "../tags";
@@ -95,7 +96,7 @@ interface HistoryTypes {
   workspaces: boolean;
 }
 
-const POCKET_ICON=`<svg width="20" height="20" xmlns="http://www.w3.org/2000/svg" viewBox="-116 -74 730 730" fill="none" stroke="black" stroke-width="40" stroke-linejoin="round"><path d="M90 175V15H255L355 115V175M255 15V115H355"/><path d="M430 345V175H15V480L222 585L296 548" stroke-linecap="round"/><path d="M15 262H430" stroke-dasharray="40 34"/><path d="M470 430V630M370 530H570" stroke-width="44" stroke-linecap="round"/></svg>`
+const POCKET_ICON=`<svg width="20" height="20" xmlns="http://www.w3.org/2000/svg" viewBox="-116 -74 730 730" fill="none" stroke="currentColor" stroke-width="40" stroke-linejoin="round"><path d="M90 175V15H255L355 115V175M255 15V115H355"/><path d="M430 345V175H15V480L222 585L296 548" stroke-linecap="round"/><path d="M15 262H430" stroke-dasharray="40 34"/><path d="M470 430V630M370 530H570" stroke-width="44" stroke-linecap="round"/></svg>`
 
 const WORKSPACE_NOT_FOUND = "The requested workspace was not found";
 
@@ -381,7 +382,7 @@ export class RichtextNote extends LitElement {
   ) {
     return html`<div class="row" style="flex: 1; height: 100%;">
       <div class="column" style="width: 100%;">
-        <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px; background-color: white;">
+        <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px; background-color: var(--sl-color-neutral-0);">
           <div>
             <sl-button value="workspaces"
               @click=${() => {
@@ -617,7 +618,7 @@ export class RichtextNote extends LitElement {
       <div slot="start" class="column" style="flex: 1; height: 100%;">
         <div
           class="row"
-          style="align-items: center; background-color: white; padding: 8px;
+          style="align-items: center; background-color: var(--sl-color-neutral-0); padding: 8px;
           z-index: 11;"
         >
           <span class="controls">
@@ -693,7 +694,7 @@ export class RichtextNote extends LitElement {
           ${this.renderCommentsToggle(sessionStore, state)}
           <slot name="toolbar-action"></slot>
         </div>
-        <note-tags style="padding: 4px 8px; background: white; border-bottom: 1px solid #eee;" .tags=${tagsOf(state)} .slice=${sessionStore}></note-tags>
+        <note-tags style="padding: 4px 8px; background: var(--sl-color-neutral-0); border-bottom: 1px solid var(--sl-color-neutral-200);" .tags=${tagsOf(state)} .slice=${sessionStore}></note-tags>
         <div class="row" style="flex: 1;">
 
           ${this._view === View.Both || this._view === View.Edit ? html`
@@ -812,6 +813,7 @@ export class RichtextNote extends LitElement {
 
   static styles = [
     sharedStyles,
+    markdownStyles,
     css`
       /* A note that is still opening: its rendered text where the editor will be. */
       .opening-rich {
@@ -823,11 +825,11 @@ export class RichtextNote extends LitElement {
       }
       .active::part(base) {
         background-color: var(--sl-color-primary-600);
-        color: white;
+        color: var(--nb-text-on-accent, var(--sl-color-neutral-0));
       }
       .active::part(base):hover {
         background-color: var(--sl-color-primary-500);
-        color: white;
+        color: var(--nb-text-on-accent, var(--sl-color-neutral-0));
       }
       sl-dialog::part(body) {
         padding-top: 0;
@@ -856,8 +858,6 @@ export class RichtextNote extends LitElement {
         z-index: 10;
       }
 
-      /* loaded from https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/vs.min.css */
-      pre code.hljs{display:block;overflow-x:auto;padding:1em}code.hljs{padding:3px 5px}.hljs{background:#fff;color:#000}.hljs-comment,.hljs-quote,.hljs-variable{color:green}.hljs-built_in,.hljs-keyword,.hljs-name,.hljs-selector-tag,.hljs-tag{color:#00f}.hljs-addition,.hljs-attribute,.hljs-literal,.hljs-section,.hljs-string,.hljs-template-tag,.hljs-template-variable,.hljs-title,.hljs-type{color:#a31515}.hljs-deletion,.hljs-meta,.hljs-selector-attr,.hljs-selector-pseudo{color:#2b91af}.hljs-doctag{color:grey}.hljs-attr{color:red}.hljs-bullet,.hljs-link,.hljs-symbol{color:#00b0e8}.hljs-emphasis{font-style:italic}.hljs-strong{font-weight:700}
     `,
   ];
 }

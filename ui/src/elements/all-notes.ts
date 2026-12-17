@@ -433,7 +433,7 @@ export class AllNotes extends LitElement {
       }
       .notes-header {
         display:flex; align-items:center; justify-content: space-between;
-        border-bottom: solid 1px #999;
+        border-bottom: solid 1px var(--sl-color-neutral-400);
         width: 100%;
         font-weight: bold;
       }
@@ -442,7 +442,7 @@ export class AllNotes extends LitElement {
         display:flex; align-items:center; justify-content: space-between;
         padding:5px; 
         width:100%; 
-        border-bottom: solid 1px #ccc;
+        border-bottom: solid 1px var(--sl-color-neutral-300);
       }
       .note-style {
         display:flex;
@@ -451,7 +451,7 @@ export class AllNotes extends LitElement {
         justify-content:flex-start;
       }
       .note-row:hover {
-        box-shadow: 1px 1px 8px #a7a7a7;
+        box-shadow: 1px 1px 8px var(--sl-color-neutral-400);
       }
       .note-title {
         flex: 1;
@@ -477,12 +477,12 @@ export class AllNotes extends LitElement {
         display: flex;
         align-items: center;
         gap: 6px;
-        color: #666;
+        color: var(--sl-color-neutral-600);
       }
       .more {
         padding: 12px;
         text-align: center;
-        color: #666;
+        color: var(--sl-color-neutral-600);
       }
       .row-tag {
         margin-left: 6px;
@@ -493,7 +493,7 @@ export class AllNotes extends LitElement {
         overflow-y: auto;
       }
       .archived {
-        background-color: lightgray;
+        background-color: var(--sl-color-neutral-200);
         border-radius: 10px;
         font-size:80%;
         padding:5px;

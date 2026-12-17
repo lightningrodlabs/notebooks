@@ -1,0 +1,43 @@
+/*
+ * Colors for the whole tool. Shoelace's light and dark themes define the
+ * `--sl-*` tokens; theme.ts writes the Moss theme's colors over them and sets
+ * the `sl-theme-dark` class. Custom properties reach into every shadow root.
+ *
+ * The `--nb-*` tokens here are only set for dark: each use has the light color
+ * as its fallback.
+ */
+:root {
+  color-scheme: light;
+}
+
+:root.sl-theme-dark {
+  color-scheme: dark;
+  --nb-page-bg: var(--sl-color-neutral-50);
+  --nb-hover: var(--sl-color-neutral-100);
+  --nb-selection: color-mix(in srgb, var(--sl-color-primary-600) 35%, transparent);
+
+  /* Comment marks: weaker than on white, so light text stays readable on them. */
+  --nb-mark-1: rgba(255, 213, 79, 0.2);
+  --nb-mark-2: rgba(255, 213, 79, 0.3);
+  --nb-mark-3: rgba(255, 193, 7, 0.38);
+  --nb-mark-active: rgba(255, 170, 0, 0.4);
+  --nb-mark-rendered: rgba(255, 213, 79, 0.28);
+
+  --nb-inserted: #56d364;
+  --nb-deleted: #ff8a80;
+
+  /* Markdown source and code blocks. */
+  --nb-code-blue: #82b7ff;
+  --nb-code-green: #85c98a;
+  --nb-code-red: #ff9b8f;
+  --nb-code-teal: #5cc4df;
+  --nb-code-purple: #c9a6ff;
+  --nb-code-orange: #e8b06a;
+  --nb-code-gray: #a3a8b8;
+}
+
+html,
+body {
+  background-color: var(--nb-page-bg, #ededed);
+  color: var(--sl-color-neutral-1000);
+}

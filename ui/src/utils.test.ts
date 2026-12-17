@@ -32,3 +32,15 @@ describe('markdown rendering of task lines', () => {
     expect(html).toContain('<input type="checkbox" disabled> open &lt;b&gt;item&lt;/b&gt;');
   });
 });
+
+describe('mermaid blocks', () => {
+  it('become the diagram element, with the source escaped', () => {
+    const html = Marked.parse('```mermaid\nflowchart LR\n  A[<img src=x onerror=alert(1)>] --> B\n```');
+    expect(html).toContain('<nb-mermaid><pre><code>flowchart LR\n  A[&lt;img src=x onerror=alert(1)&gt;] --&gt; B\n</code></pre></nb-mermaid>');
+    expect(html).not.toContain('<img');
+  });
+
+  it('leave other code blocks alone', () => {
+    expect(Marked.parse('```js\nconst a = 1;\n```')).not.toContain('nb-mermaid');
+  });
+});

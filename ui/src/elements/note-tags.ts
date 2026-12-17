@@ -72,7 +72,7 @@ export class NoteTags extends LitElement {
   static styles = css`
     :host { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
     sl-tag { cursor: pointer; }
-    .add { border: none; outline: none; font: inherit; font-size: 0.85em; width: 7em; background: transparent; }
-    .add:focus { border-bottom: 1px solid #999; }
+    .add { border: none; outline: none; font: inherit; font-size: 0.85em; width: 7em; background: transparent; color: inherit; }
+    .add:focus { border-bottom: 1px solid var(--sl-color-neutral-400); }
   `;
 }

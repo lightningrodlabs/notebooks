@@ -79,6 +79,8 @@ import "./note-tags.js";
 import { countComments } from "../comments/counts";
 import { commentsView } from "../comments/model";
 import { clearRendered, paintRendered, renderedHighlightStyles } from "../comments/rendered-highlights";
+import { markdownStyles } from "./markdown-styles";
+import "./mermaid-diagram";
 import { NoteMeta } from "../types.js";
 import { notebooksContext, NotebooksStore } from "../store";
 import { renderAsyncStatus } from "../utils.js";
@@ -102,7 +104,7 @@ type EditorHistoryState = {
   canRedo: boolean;
 };
 
-const POCKET_ICON=`<svg width="20" height="20" xmlns="http://www.w3.org/2000/svg" viewBox="-116 -74 730 730" fill="none" stroke="black" stroke-width="40" stroke-linejoin="round"><path d="M90 175V15H255L355 115V175M255 15V115H355"/><path d="M430 345V175H15V480L222 585L296 548" stroke-linecap="round"/><path d="M15 262H430" stroke-dasharray="40 34"/><path d="M470 430V630M370 530H570" stroke-width="44" stroke-linecap="round"/></svg>`
+const POCKET_ICON=`<svg width="20" height="20" xmlns="http://www.w3.org/2000/svg" viewBox="-116 -74 730 730" fill="none" stroke="currentColor" stroke-width="40" stroke-linejoin="round"><path d="M90 175V15H255L355 115V175M255 15V115H355"/><path d="M430 345V175H15V480L222 585L296 548" stroke-linecap="round"/><path d="M15 262H430" stroke-dasharray="40 34"/><path d="M470 430V630M370 530H570" stroke-width="44" stroke-linecap="round"/></svg>`
 customElements.define("markdown-renderer", MarkdownRenderer);
 
 const WORKSPACE_NOT_FOUND = "The requested workspace was not found";
@@ -406,7 +408,7 @@ export class MarkdownNote extends LitElement {
   ) {
     return html`<div class="row" style="flex: 1; height: 100%;">
       <div class="column" style="width: 100%;">
-        <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px; background-color: white;">
+        <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px; background-color: var(--sl-color-neutral-0);">
           <div>
             <sl-button value="workspaces"
               @click=${() => {
@@ -574,6 +576,15 @@ export class MarkdownNote extends LitElement {
     editor?.onRedoShortcut?.();
   }
 
+  /** A selection in the preview cannot be commented on, so "+ Comment" must not stay on an older one in the editor. */
+  private dismissAddComment() {
+    const editor = this.shadowRoot?.querySelector('syn-md-editor') as {
+      dismissAddButton?: () => void;
+    } | null;
+
+    editor?.dismissAddButton?.();
+  }
+
   updateEditorHistoryState(event: CustomEvent<EditorHistoryState>) {
     this._editorHistoryState = event.detail;
   }
@@ -663,7 +674,7 @@ export class MarkdownNote extends LitElement {
       <div slot="start" class="column" style="flex: 1; height: 100%;">
         <div
           class="row"
-          style="align-items: center; background-color: white; padding: 8px;
+          style="align-items: center; background-color: var(--sl-color-neutral-0); padding: 8px;
           box-shadow: var(--sl-shadow-x-large); z-index: 10 height: 100%;"
         >
           <span class="controls">
@@ -774,7 +785,7 @@ export class MarkdownNote extends LitElement {
           ${this.renderCommentsToggle(sessionStore, state)}
           <slot name="toolbar-action"></slot>
         </div>
-        <note-tags style="padding: 4px 8px; background: white; border-bottom: 1px solid #eee;" .tags=${tagsOf(state)} .slice=${sessionStore}></note-tags>
+        <note-tags style="padding: 4px 8px; background: var(--sl-color-neutral-0); border-bottom: 1px solid var(--sl-color-neutral-200);" .tags=${tagsOf(state)} .slice=${sessionStore}></note-tags>
         <div class="row" style="flex: 1;">
         <sl-split-panel position=${ this._view === View.Both ? "50" : this._view === View.View ? "0" : "100"} style="flex: 1; height: 100%; --divider-width: 8px;">
           <div slot="start" class="flex-scrollable-parent">
@@ -816,7 +827,7 @@ export class MarkdownNote extends LitElement {
               <div class="flex-scrollable-y">
                 <div style="margin: 8px">
                   <sl-card style="width: 100%">
-                  <div class="markd preview">
+                  <div class="markd preview" @pointerdown=${() => this.dismissAddComment()}>
                     ${unsafeHTML(Marked.parse(this.originalText(sessionStore, state)))}
                   </div>
                   </sl-card>
@@ -923,6 +934,7 @@ export class MarkdownNote extends LitElement {
   static styles = [
     sharedStyles,
     renderedHighlightStyles,
+    markdownStyles,
     css`
       /* The source pane of a note that is still opening: plain text where the editor will be. */
       .opening-source {
@@ -940,11 +952,11 @@ export class MarkdownNote extends LitElement {
       }
       .active::part(base) {
         background-color: var(--sl-color-primary-600);
-        color: white;
+        color: var(--nb-text-on-accent, var(--sl-color-neutral-0));
       }
       .active::part(base):hover {
         background-color: var(--sl-color-primary-500);
-        color: white;
+        color: var(--nb-text-on-accent, var(--sl-color-neutral-0));
       }
       sl-dialog::part(body) {
         padding-top: 0;
@@ -968,6 +980,11 @@ export class MarkdownNote extends LitElement {
         right: 24px;
         z-index: 11;
       }
+      /* The card's body is a flex container: without this the preview is only as wide as its text. */
+      .markd.preview {
+        flex: 1;
+        min-width: 0;
+      }
       .marked {
         display:block;
         word-wrap: normal;
@@ -979,8 +996,6 @@ export class MarkdownNote extends LitElement {
         z-index: 10;
       }
 
-      /* loaded from https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/vs.min.css */
-      pre code.hljs{display:block;overflow-x:auto;padding:1em}code.hljs{padding:3px 5px}.hljs{background:#fff;color:#000}.hljs-comment,.hljs-quote,.hljs-variable{color:green}.hljs-built_in,.hljs-keyword,.hljs-name,.hljs-selector-tag,.hljs-tag{color:#00f}.hljs-addition,.hljs-attribute,.hljs-literal,.hljs-section,.hljs-string,.hljs-template-tag,.hljs-template-variable,.hljs-title,.hljs-type{color:#a31515}.hljs-deletion,.hljs-meta,.hljs-selector-attr,.hljs-selector-pseudo{color:#2b91af}.hljs-doctag{color:grey}.hljs-attr{color:red}.hljs-bullet,.hljs-link,.hljs-symbol{color:#00b0e8}.hljs-emphasis{font-style:italic}.hljs-strong{font-weight:700}
     `,
   ];
 }

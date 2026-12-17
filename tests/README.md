@@ -96,3 +96,40 @@ once migrates to one Text; a rich-text note gets a comment through ProseMirror.
 ```bash
 nix develop --command node tests/comments-e2e.mjs
 ```
+
+
+## `split-comments-e2e.mjs` — comments in the split view
+
+One agent, the editor beside the preview, and real mouse drags over a note whose
+sections repeat the same words. It checks that each comment lands on the dragged
+words, also after the comment margin opens or the divider moves, and that the
+preview highlights the same words. It also checks the borders of rendered tables.
+
+```bash
+nix develop --command node tests/split-comments-e2e.mjs
+```
+
+
+## `theme-e2e.mjs` — the Moss theme
+
+One agent. The page gets the colors that Moss sends, for a dark theme and for a
+light theme, then a dark scheme without colors, then nothing. In the list, the
+dialogs, both editors, the version history and the rendered note, it checks that
+all text has enough contrast and that nothing large stays white in the dark.
+Set `SHOTS=<dir>` to save a screenshot of each view.
+
+```bash
+nix develop --command node tests/theme-e2e.mjs
+```
+
+
+## `mermaid-e2e.mjs` — mermaid diagrams
+
+One agent and a note with one diagram of each common kind, one with a mistake
+and one that tries to run a script. It checks that the preview and the rendered
+note draw them, that a mistake shows the source and the error, that editing does
+not flash the source, and that a theme change recolors the diagrams.
+
+```bash
+nix develop --command node tests/mermaid-e2e.mjs
+```

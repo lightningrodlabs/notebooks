@@ -26,7 +26,10 @@ import { fitCards } from '../comments/layout';
 import { CommentCounts, headerLabel } from '../comments/counts';
 import { MarginCard } from '../comments/controller';
 import { Reply } from '../comments/types';
+import { scrollPane } from '../scroll.js';
 
+/** Space kept below a card that is scrolled into view, px. */
+const REVEAL_GAP = 8;
 const GAP = 12;
 
 interface Draft {
@@ -92,7 +95,8 @@ export class CommentMargin extends LitElement {
 
   private heights = new Map<string, number>();
 
-  private pendingFocus: string | null = null;
+  /** Card to scroll into view once it is in its place, and whether to focus its text box. */
+  private pendingCard: { id: string; focus: boolean } | null = null;
 
   private emit(name: string, detail: unknown = {}) {
     this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
@@ -100,8 +104,29 @@ export class CommentMargin extends LitElement {
 
   /** Scroll to and focus the card's text box once it exists. */
   focusCard(id: string) {
-    this.pendingFocus = id;
+    this.pendingCard = { id, focus: true };
     this.requestUpdate();
+  }
+
+  /** Scroll to the card, without taking the focus. */
+  showCard(id: string) {
+    this.pendingCard = { id, focus: false };
+    this.requestUpdate();
+  }
+
+  /** Scrolls the pane just enough to show the whole card, or its top when it is too tall. */
+  private revealCard(id: string) {
+    const card = this.shadowRoot?.querySelector<HTMLElement>(`[data-card="${id}"]`);
+    const top = this.tops.get(id);
+    const pane = scrollPane(this);
+    if (!card || top === undefined || !pane) return;
+    // From `tops`, not from the screen: a card moves to its place with a transition.
+    const cardTop = this.getBoundingClientRect().top + top;
+    const view = pane.getBoundingClientRect();
+    const above = view.top + (this.shadowRoot?.querySelector<HTMLElement>('.header')?.offsetHeight ?? 0) - cardTop;
+    const below = cardTop + card.offsetHeight + REVEAL_GAP - view.bottom;
+    if (above > 0) pane.scrollTop -= above;
+    else if (below > 0) pane.scrollTop += Math.min(below, -above);
   }
 
   willUpdate(changed: Map<string, unknown>) {
@@ -156,17 +181,20 @@ export class CommentMargin extends LitElement {
   }
 
   updated() {
-    this.relayout();
-    if (this.pendingFocus) {
-      const el = this.shadowRoot?.querySelector(`[data-card="${this.pendingFocus}"] mention-box.body`) as MentionBox | null;
-      if (el) {
-        el.focus();
-        this.pendingFocus = null;
-      }
+    if (this.relayout() || !this.pendingCard) return; // moved: the next render puts the cards in their place
+    const { id, focus } = this.pendingCard;
+    if (focus) {
+      const el = this.shadowRoot?.querySelector(`[data-card="${id}"] mention-box.body`) as MentionBox | null;
+      if (!el) return;
+      el.focus({ preventScroll: true });
     }
+    this.pendingCard = null;
+    // The elements inside a new card render after it: wait for its height.
+    requestAnimationFrame(() => this.revealCard(id));
   }
 
-  private relayout() {
+  /** Places the cards; returns whether any of them moved. */
+  private relayout(): boolean {
     const anchored = this.cards.filter(c => c.anchorTop !== null);
     const orphans = this.cards.filter(c => c.anchorTop === null);
     for (const card of Array.from(this.shadowRoot?.querySelectorAll<HTMLElement>('.card') ?? [])) {
@@ -196,6 +224,7 @@ export class CommentMargin extends LitElement {
     let changed = tops.size !== this.tops.size;
     for (const [id, top] of tops) if (this.tops.get(id) !== top) changed = true;
     if (changed) this.tops = tops;
+    return changed;
   }
 
   private submitReply(id: string, box: MentionBox) {
@@ -443,7 +472,7 @@ export class CommentMargin extends LitElement {
       position: absolute;
       left: 0;
       right: 0;
-      background: white;
+      background: var(--sl-panel-background-color);
       border: 1px solid var(--sl-color-neutral-200);
       border-radius: 6px;
       padding: 8px 10px;
@@ -453,7 +482,7 @@ export class CommentMargin extends LitElement {
     }
     .card.active {
       border-color: var(--sl-color-primary-500);
-      box-shadow: 0 0 0 2px var(--sl-color-primary-200);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--sl-color-primary-500) 35%, transparent);
       z-index: 1;
     }
     .card.resolved {

@@ -216,7 +216,7 @@ export class MarkdownImport extends LitElement {
       .plan { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin-top: 12px; }
       .progress { display: flex; align-items: center; gap: 8px; width: 100%; }
       .progress sl-progress-bar { flex: 1; }
-      .error { color: #b91c1c; }
+      .error { color: var(--sl-color-danger-600); }
       ul.error { max-height: 10em; overflow: auto; font-size: 0.85em; }
     `,
   ];

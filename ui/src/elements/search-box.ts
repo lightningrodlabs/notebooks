@@ -370,19 +370,19 @@ export class SearchBox extends LitElement {
       z-index: 1000;
       box-sizing: border-box;
       padding: 10px 12px;
-      background: white;
-      border: solid 1px #ccc;
+      background: var(--sl-panel-background-color);
+      border: solid 1px var(--sl-color-neutral-300);
       border-radius: 6px;
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
       text-align: left;
       font-size: 16px;
     }
     .summary {
-      color: #666;
+      color: var(--sl-color-neutral-600);
       margin-bottom: 8px;
     }
     .note {
-      border-bottom: solid 1px #ccc;
+      border-bottom: solid 1px var(--sl-color-neutral-300);
       padding: 8px 5px;
     }
     .title {
@@ -394,7 +394,7 @@ export class SearchBox extends LitElement {
       margin-bottom: 4px;
     }
     .count {
-      color: #666;
+      color: var(--sl-color-neutral-600);
       font-size: 13px;
     }
     .hit {
@@ -411,14 +411,15 @@ export class SearchBox extends LitElement {
       margin-left: 0;
     }
     .hit:hover, .title:hover {
-      background: #eef4f8;
+      background: var(--nb-hover, #eef4f8);
     }
     .hit.active {
-      background: #dbeafe;
-      outline: solid 1px #93c5fd;
+      background: var(--sl-color-primary-100);
+      outline: solid 1px color-mix(in srgb, var(--sl-color-primary-600) 50%, transparent);
     }
     .hit mark {
       background: #fde68a;
+      color: #1a1a1a;
       border-radius: 2px;
     }
     .more-notes {
@@ -428,13 +429,13 @@ export class SearchBox extends LitElement {
       color: var(--sl-color-primary-600);
     }
     .more {
-      color: #666;
+      color: var(--sl-color-neutral-600);
       font-size: 13px;
       margin-left: 20px;
       padding: 3px 0;
     }
     .archived {
-      background-color: lightgray;
+      background-color: var(--sl-color-neutral-200);
       border-radius: 10px;
       font-size: 80%;
       padding: 5px;

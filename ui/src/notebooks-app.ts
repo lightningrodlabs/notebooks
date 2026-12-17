@@ -85,6 +85,7 @@ import type { Reveal } from "./search";
 import { TextEditorState } from "./grammar";
 import { exportComments } from "./comments/export";
 import { NotificationWatcher } from "./notification-watcher";
+import { applyHints } from "./theme";
 import { Preferences, getPreferences, setPreferences } from "./preferences";
 import logo from "../../notebooks.svg";
 import { NoteIndex, noteIndexContext } from "./note-index";
@@ -213,6 +214,9 @@ export class NotebooksApp extends LitElement {
     let tokenResp;
     if (isWeaveContext()) {
       weaveClient = await WeaveClient.connect(appletServices);
+      // Notebooks follows the Moss theme, and each change of it, in every view.
+      applyHints(document.documentElement, weaveClient.getUiHints());
+      weaveClient.onUiHintsChange((hints) => applyHints(document.documentElement, hints));
 
       // Then handle all the different types of views that you offer
       switch (weaveClient.renderInfo.type) {
@@ -721,19 +725,19 @@ export class NotebooksApp extends LitElement {
     const buttons = html`
     <div style="display:flex;align-items:center;margin-right:${isWeaveContext()? "0px": "40px"};">
       <sl-icon-button 
-        style="color:white;"
+        style="color:var(--nb-bar-text, white);"
         .src=${wrapPathInSvg(mdiInformation)}
         @click=${() => {
           this._aboutDialog.show()
         }}>
         </sl-icon-button>
-      <sl-icon-button style="color:white;" class="settings-button" .src=${wrapPathInSvg(mdiCog)} @click=${() => { this._settings.show() }}></sl-icon-button>
+      <sl-icon-button style="color:var(--nb-bar-text, white);" class="settings-button" .src=${wrapPathInSvg(mdiCog)} @click=${() => { this._settings.show() }}></sl-icon-button>
       </div>
 `
 
     return html`
-    <div style="height: 40px; background-color: #0c4a6e; display:flex;align-items:center;">
-      <h3 style="color:white;margin-left:10px;">${msg("Notebooks")} 
+    <div style="height: 40px; background-color: var(--nb-bar-bg, #0c4a6e); display:flex;align-items:center;">
+      <h3 style="color:var(--nb-bar-text, white);margin-left:10px;">${msg("Notebooks")} 
       </h3>
         ${buttons}
     </div>
@@ -897,7 +901,7 @@ export class NotebooksApp extends LitElement {
         font-size: 22px;
       }
       .back-button:hover {
-        background: #ffffff65;
+        background: color-mix(in srgb, currentColor 40%, transparent);
         border-radius: 50%;
       }
       sl-dialog::part(body) {
@@ -907,11 +911,8 @@ export class NotebooksApp extends LitElement {
         font-size: 22px;
       }
       .settings-button:hover {
-        background: #ffffff65;
+        background: color-mix(in srgb, currentColor 40%, transparent);
         border-radius: 50%;
-      }
-      .about {
-        background-color: white;
       }
       .about-head {
         display: flex;
@@ -930,7 +931,7 @@ export class NotebooksApp extends LitElement {
       .settings h4 {
         margin: 20px 0 0 0;
         padding-bottom: 4px;
-        border-bottom: 1px solid #ddd;
+        border-bottom: 1px solid var(--sl-color-neutral-200);
       }
       .settings h4:first-child {
         margin-top: 0;
@@ -947,7 +948,7 @@ export class NotebooksApp extends LitElement {
       }
       .hint {
         font-size: 80%;
-        color: #666;
+        color: var(--sl-color-neutral-600);
         margin-top: 2px;
       }
       .about p {

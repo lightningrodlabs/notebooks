@@ -53,9 +53,26 @@ export function findQuote(text: string, q: Quote): { start: number; end: number 
   return best ? { start: best.start, end: best.start + q.exact.length } : null;
 }
 
+/** Characters that markdown and its rendering do not share: whitespace between blocks, and syntax. */
+const UNSHARED = /[\s*_`~|[\]\\]/;
+
+/** `text` without the unshared characters, so that source and rendered text compare equal, and each kept character's offset. */
+export function compact(text: string): { text: string; offsets: number[] } {
+  let out = '';
+  const offsets: number[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    if (UNSHARED.test(text[i])) continue;
+    out += text[i];
+    offsets.push(i);
+  }
+  return { text: out, offsets };
+}
+
 /** Best-effort removal of inline markdown syntax so a quote can be found in rendered text. */
 export function stripInlineMarkdown(s: string): string {
   return s
+    .replace(/^[ \t]*(?:```|~~~).*$/gm, '')
+    .replace(/^[ \t]*(?:[-+*]|\d+[.)])[ \t]+/gm, '')
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/^[ \t]*#{1,6}[ \t]+/gm, '')
     .replace(/^[ \t]*>[ \t]?/gm, '')
