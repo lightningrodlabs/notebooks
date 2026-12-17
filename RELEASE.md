@@ -144,6 +144,8 @@ Version 0.9.4 ships as a UI-only release on the 0.9.0 line.
   editor, show the block as code. The library adds about 1.5 MB to the
   compressed app. It loads only when a note has a diagram.
 - Tables in rendered markdown have borders and a shaded header.
+- An archived note opens from the list to read only. It shows the last saved
+  text of the note's main workspace and does not join the note's session.
 
 Fixes:
 

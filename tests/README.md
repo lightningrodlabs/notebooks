@@ -133,3 +133,15 @@ not flash the source, and that a theme change recolors the diagrams.
 ```bash
 nix develop --command node tests/mermaid-e2e.mjs
 ```
+
+
+## `archived-e2e.mjs` — archived notes
+
+One agent, one markdown and one rich text note. It edits and archives them, then
+opens them from the list and from the search. It checks that the last saved text
+shows without an editor, that no session is joined and nothing is written, and
+that a restored note opens in its editor again.
+
+```bash
+nix develop --command node tests/archived-e2e.mjs
+```

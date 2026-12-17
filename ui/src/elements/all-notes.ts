@@ -12,7 +12,7 @@ import "@shoelace-style/shoelace/dist/components/relative-time/relative-time.js"
 import "@shoelace-style/shoelace/dist/components/skeleton/skeleton.js";
 import "@shoelace-style/shoelace/dist/components/checkbox/checkbox.js";
 import { mdiDelete, mdiRestore } from "@mdi/js";
-import { decodeHashFromBase64, EntryHash } from "@holochain/client";
+import { decodeHashFromBase64 } from "@holochain/client";
 import SlCheckbox from "@shoelace-style/shoelace/dist/components/checkbox/checkbox.js";
 import { SortDirection } from "./column-label.js";
 import "@shoelace-style/shoelace/dist/components/spinner/spinner.js";
@@ -177,12 +177,14 @@ export class AllNotes extends LitElement {
     if (more) this.moreObserver.observe(more)
   }
 
-  openNote(noteHash: EntryHash, reveal?: SearchPick["reveal"]) {
+  /** The app opens an archived note to read only. `hash` is an EntryHashB64. */
+  openNote(hash: string, reveal?: SearchPick["reveal"]) {
+    const archived = this.noteRows.some(n => n.hash === hash && n.archived)
     this.dispatchEvent(
       new CustomEvent("note-selected", {
         bubbles: true,
         composed: true,
-        detail: { noteHash, reveal },
+        detail: { noteHash: decodeHashFromBase64(hash), reveal, archived },
       })
     )
   }
@@ -250,7 +252,7 @@ export class AllNotes extends LitElement {
     const createDate = new Date(note.created)
     const modifiedDate = note.modified ? new Date(note.modified) : undefined
     const title = note.title
-    const open = () => this.openNote(decodeHashFromBase64(note.hash))
+    const open = () => this.openNote(note.hash)
     return html`
         <div
           class="note-row"
@@ -354,7 +356,7 @@ export class AllNotes extends LitElement {
             .placeholder=${msg("Search notes")}
             .sources=${this.searchSources()}
             .bounds=${() => this.closest(".flex-scrollable-container")?.getBoundingClientRect()}
-            @search-pick=${(e: CustomEvent<SearchPick>) => this.openNote(decodeHashFromBase64(e.detail.id), e.detail.reveal)}
+            @search-pick=${(e: CustomEvent<SearchPick>) => this.openNote(e.detail.id, e.detail.reveal)}
           ></search-box>
         </div>
         <div class="notes-row notes-header">

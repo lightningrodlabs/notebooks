@@ -123,6 +123,11 @@ type View =
     noteHash: EntryHash;
   }
   | {
+    /** An archived note, to read: it does not join the note's session. */
+    type: "archived-note";
+    noteHash: EntryHash;
+  }
+  | {
     type: "create";
     data: any
   };
@@ -549,6 +554,22 @@ export class NotebooksApp extends LitElement {
         </syn-document-context>
       `;
     }
+    if (this.view.type === "archived-note") {
+      return html`
+        <div class="column" style="flex: 1;">
+          <div class="archived-bar">
+            <sl-button circle title=${msg("Back to the notes")} @click=${() => { this.view = { type: "main" } }}>
+              <sl-icon .src=${wrapPathInSvg(mdiArrowLeft)} label=${msg("Back to the notes")}></sl-icon>
+            </sl-button>
+            <span class="archived-label">${msg("Archived")}</span>
+            <span>${msg("Read only. To edit this note, restore it in the list.")}</span>
+          </div>
+          <syn-document-context .documentstore=${this._synStore.documents.get(this.view.noteHash)!}>
+            <rendered-note anyStyle style="flex: 1;"></rendered-note>
+          </syn-document-context>
+        </div>
+      `;
+    }
     if (this.view.type === "note" || this.view.type === "standalone-note") {
       const documentStore = this._synStore.documents.get(this.view.noteHash)!;
       
@@ -607,11 +628,8 @@ export class NotebooksApp extends LitElement {
                 .tagFilter=${this.tagFilter}
                 @tag-filter-changed=${(e: CustomEvent) => { this.tagFilter = e.detail }}
                 @note-selected=${(e: CustomEvent) => {
-                  this.view = {
-                    type: "note",
-                    noteHash: e.detail.noteHash,
-                    reveal: e.detail.reveal,
-                  };
+                  const { noteHash, reveal, archived } = e.detail;
+                  this.view = archived ? { type: "archived-note", noteHash } : { type: "note", noteHash, reveal };
                 }}
               ></all-notes>
               `:``}
@@ -906,6 +924,22 @@ export class NotebooksApp extends LitElement {
       }
       sl-dialog::part(body) {
         padding-top: 0;
+      }
+      .archived-bar {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 8px;
+        background: var(--sl-color-neutral-0);
+        color: var(--sl-color-neutral-600);
+        border-bottom: 1px solid var(--sl-color-neutral-200);
+      }
+      .archived-label {
+        background-color: var(--sl-color-neutral-200);
+        color: var(--sl-color-neutral-1000);
+        border-radius: 10px;
+        font-size: 80%;
+        padding: 5px;
       }
       .settings-button {
         font-size: 22px;

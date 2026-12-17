@@ -29,7 +29,7 @@ import {
   TextEditorEphemeralState,
   TextEditorState,
 } from "../grammar";
-import { textOf } from "../text";
+import { stripFrontMatter, textOf } from "../text";
 import { commentsView } from "../comments/model";
 import { clearRendered, paintRendered, renderedHighlightStyles } from "../comments/rendered-highlights";
 import { NoteMeta } from "../types.js";
@@ -51,6 +51,10 @@ export class RenderedNote extends LitElement {
 
   @property()
   workspaceName: string = "main";
+
+  /** Show rich text notes too, as their text renders. Moss's rendered view is for markdown notes only. */
+  @property({ type: Boolean })
+  anyStyle = false;
 
   _meta = new StoreSubscriber(
     this,
@@ -146,10 +150,8 @@ export class RenderedNote extends LitElement {
       case "complete":
         const state = this._state.value.value;
         if (!state) return this.renderLoading();
-        if (
-          this._meta.value.status === "complete" &&
-          this._meta.value.value.editorType === "richtext"
-        )
+        const richtext = this._meta.value.status === "complete" && this._meta.value.value.editorType === "richtext";
+        if (richtext && !this.anyStyle)
           return html`<div class="column center-content" style="flex: 1;">
             <span class="placeholder"
               >${msg(
@@ -157,12 +159,13 @@ export class RenderedNote extends LitElement {
               )}</span
             >
           </div>`;
+        const text = textOf(this._doc.value.status === "complete" && this._doc.value.value ? this._doc.value.value : state, 'original');
         return html`
           <div class="flex-scrollable-parent">
             <div class="flex-scrollable-container">
               <div class="flex-scrollable-y">
                 <div class="markd">
-                  ${unsafeHTML(Marked.parse(textOf(this._doc.value.status === "complete" && this._doc.value.value ? this._doc.value.value : state, 'original')))}
+                  ${unsafeHTML(Marked.parse(richtext ? stripFrontMatter(text) : text))}
                 </div>
               </div>
             </div>
